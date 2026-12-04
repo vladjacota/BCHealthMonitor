@@ -92,6 +92,8 @@ src/BCHealthMonitor/
 
 ### Testing
 
+- Run `dotnet test -c Release` from the repo root; CI runs it on every push and pull request
+- Bug fixes start with a test that fails without the fix
 - Test with different BC availability strategies
 - Test with various threshold configurations
 - Verify health endpoint responses match expected HTTP codes
