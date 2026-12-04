@@ -11,7 +11,7 @@ on a load-balanced farm every node reports the farm total and the load balancer 
 the only registered instance is 7824 `DEV-VLD`. The current query counts those 5 orphans as live sessions forever.
 
 ## Scope
-- Join `[Server Instance]` and only count sessions whose instance is registered and running (`Status = 0`),
+- Join `[Server Instance]` and only count sessions whose instance is registered and running (`Status` = Started, which DEV-VLD shows as 0; confirm the other values),
   in addition to the node filter below. This also removes orphaned rows left by crashed or deleted instances.
 - Filter by `[Server Instance Name] = @instance` and `[Server Computer Name] = @computer` (parameters, not string
   concatenation). Default computer = `Environment.MachineName`; allow override in config for odd setups.
