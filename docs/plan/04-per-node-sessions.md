@@ -6,7 +6,13 @@
 `[Active Session]` holds sessions of **all** service tiers that share the database. The query has no filter, so
 on a load-balanced farm every node reports the farm total and the load balancer takes all nodes out together.
 
+**Seen live (2026-12-04, database NMD-AL-DEV):** `[Active Session]` held 5 rows (Client Type 2) from
+2026-03-04 for Server Instance ID 5778 (old `NMD-AL-DEV` instance). That ID is no longer in `[Server Instance]`;
+the only registered instance is 7824 `DEV-VLD`. The current query counts those 5 orphans as live sessions forever.
+
 ## Scope
+- Join `[Server Instance]` and only count sessions whose instance is registered and running (`Status = 0`),
+  in addition to the node filter below. This also removes orphaned rows left by crashed or deleted instances.
 - Filter by `[Server Instance Name] = @instance` and `[Server Computer Name] = @computer` (parameters, not string
   concatenation). Default computer = `Environment.MachineName`; allow override in config for odd setups.
 - Keep the multitenant path (`TenantDatabases` + `{database}` placeholder) working.

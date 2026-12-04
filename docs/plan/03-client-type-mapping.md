@@ -1,6 +1,9 @@
 # 03 - Fix Active Session "Client Type" mapping
 
-**Status:** Todo
+**Status:** In progress - blocked on live check (branch `feature/client-type-mapping`)
+
+> 2026-12-04: DEV-VLD and LSCentral28-2 both reject sessions with "Your program license has expired",
+> so the live confirmation needs an instance with a valid license first.
 
 ## Problem
 `SessionDataService.QueryTenantDatabaseAsync` maps `[Client Type]` ordinals with a made-up enum
