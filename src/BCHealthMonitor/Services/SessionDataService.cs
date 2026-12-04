@@ -75,7 +75,7 @@ public class SessionDataService : ISessionDataService
         {
             // Determine which databases to query
             IEnumerable<string?> databasesToQuery = _options.BCInstance.TenantDatabases != null && _options.BCInstance.TenantDatabases.Count > 0
-                ? _options.BCInstance.TenantDatabases
+                ? _options.BCInstance.TenantDatabases.Cast<string?>()
                 : new List<string?> { null }; // null means use connection string as-is (single database)
 
             // Query all tenant databases in parallel

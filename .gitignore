@@ -105,3 +105,6 @@ scripts/quick-*.ps1
 scripts/update-service.ps1
 scripts/enable-debug-logging.ps1
 scripts/grant-sql-permissions.sql
+
+# Local agent tooling
+.serena/

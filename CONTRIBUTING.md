@@ -7,7 +7,7 @@ Thank you for your interest in contributing to BC Health Monitor! This document 
 ### Prerequisites
 
 - Windows 10/11 or Windows Server 2016+
-- .NET 8.0 SDK
+- .NET 10.0 SDK (pinned via global.json)
 - Visual Studio 2022 or VS Code with C# extension
 - Business Central on-premise installation (for testing)
 
@@ -15,7 +15,7 @@ Thank you for your interest in contributing to BC Health Monitor! This document 
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/YOUR_ORG/BCHealthMonitor.git
+   git clone https://github.com/vladjacota/BCHealthMonitor.git
    cd BCHealthMonitor
    ```
 
