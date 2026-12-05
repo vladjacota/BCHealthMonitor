@@ -20,18 +20,31 @@
 .PARAMETER Port
     Health check endpoint port. Default: 5080
 
+.PARAMETER AllowFrom
+    Remote addresses allowed through the firewall (load balancer, monitoring), e.g. "10.0.1.10","10.0.1.0/24".
+    Default: any address on Domain/Private networks.
+
+.PARAMETER ApiKey
+    Key for the scheduler control endpoints (X-Api-Key header). If omitted and appsettings.json has none,
+    a random key is generated and shown once.
+
 .EXAMPLE
     .\install.ps1 -ServiceName "BCHealthMonitor" -Port 5080
 
 .EXAMPLE
     .\install.ps1 -ServiceAccount "DOMAIN\BCServiceAccount"
+
+.EXAMPLE
+    .\install.ps1 -AllowFrom "10.0.1.10","10.0.1.11"
 #>
 
 param(
     [string]$ServiceName = "BCHealthMonitor",
     [string]$InstallPath = "C:\Services\BCHealthMonitor",
     [string]$ServiceAccount = "LocalSystem",
-    [int]$Port = 5080
+    [int]$Port = 5080,
+    [string[]]$AllowFrom = @(),
+    [string]$ApiKey = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -94,15 +107,44 @@ if (-not (Test-Path $logPath)) {
     New-Item -ItemType Directory -Path $logPath -Force | Out-Null
 }
 
-# Update appsettings.json with port if different from default
+# Update appsettings.json: port, API key
 $settingsPath = Join-Path $InstallPath "appsettings.json"
+$generatedApiKey = $null
 if (Test-Path $settingsPath) {
     $settings = Get-Content $settingsPath -Raw | ConvertFrom-Json
+    $changed = $false
     if ($settings.Server.Port -ne $Port) {
         $settings.Server.Port = $Port
-        $settings | ConvertTo-Json -Depth 10 | Set-Content $settingsPath
+        $changed = $true
         Write-Host "Updated port in appsettings.json to: $Port" -ForegroundColor Green
     }
+
+    $currentKey = if ($settings.Server.PSObject.Properties['ApiKey']) { $settings.Server.ApiKey } else { "" }
+    if ($ApiKey) {
+        $settings.Server | Add-Member -NotePropertyName ApiKey -NotePropertyValue $ApiKey -Force
+        $changed = $true
+        Write-Host "Set Server.ApiKey from -ApiKey parameter" -ForegroundColor Green
+    }
+    elseif (-not $currentKey) {
+        $bytes = New-Object byte[] 32
+        [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+        $generatedApiKey = -join ($bytes | ForEach-Object { $_.ToString("x2") })
+        $settings.Server | Add-Member -NotePropertyName ApiKey -NotePropertyValue $generatedApiKey -Force
+        $changed = $true
+    }
+
+    if ($changed) {
+        $settings | ConvertTo-Json -Depth 10 | Set-Content $settingsPath
+    }
+
+    # The key is a secret: only administrators and the service account may read the settings file
+    $acl = Get-Acl $settingsPath
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($identity in @("BUILTIN\Administrators", "NT AUTHORITY\SYSTEM", $ServiceAccount) | Select-Object -Unique) {
+        if ($identity -eq "LocalSystem") { continue }
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($identity, "Read,Write", "Allow")))
+    }
+    Set-Acl -Path $settingsPath -AclObject $acl
 }
 
 # Create Windows Service
@@ -138,13 +180,23 @@ if ($existingRule) {
     Remove-NetFirewallRule -DisplayName $ruleName
 }
 
-New-NetFirewallRule -DisplayName $ruleName `
-    -Direction Inbound `
-    -Protocol TCP `
-    -LocalPort $Port `
-    -Action Allow `
-    -Profile Domain,Private `
-    -Description "Allow BC Health Monitor HTTP traffic" | Out-Null
+$firewallParams = @{
+    DisplayName = $ruleName
+    Direction   = "Inbound"
+    Protocol    = "TCP"
+    LocalPort   = $Port
+    Action      = "Allow"
+    Profile     = @("Domain", "Private")
+    Description = "Allow BC Health Monitor HTTP traffic"
+}
+if ($AllowFrom.Count -gt 0) {
+    $firewallParams.RemoteAddress = $AllowFrom
+    Write-Host "  Restricted to: $($AllowFrom -join ', ')" -ForegroundColor Gray
+}
+else {
+    Write-Host "  Open to any address on Domain/Private networks (use -AllowFrom to restrict)" -ForegroundColor Yellow
+}
+New-NetFirewallRule @firewallParams | Out-Null
 
 # Create Event Log source
 Write-Host "Registering Event Log source..." -ForegroundColor Green
@@ -172,6 +224,12 @@ if ($service.Status -eq "Running") {
     Write-Host "Health Endpoint: http://localhost:$Port/health"
     Write-Host "Status Page:     http://localhost:$Port/status"
     Write-Host "Metrics:         http://localhost:$Port/metrics"
+    if ($generatedApiKey) {
+        Write-Host ""
+        Write-Host "Generated API key for the scheduler control endpoints (header X-Api-Key)." -ForegroundColor Yellow
+        Write-Host "It is stored in $settingsPath; store it in your password manager now:" -ForegroundColor Yellow
+        Write-Host "  $generatedApiKey"
+    }
     Write-Host ""
     Write-Host "Configuration:   $settingsPath"
     Write-Host "Logs:            $logPath"
