@@ -66,8 +66,13 @@ public static class NavAdminScripts
         $config.Value
         """);
 
+    /// <summary>
+    /// Writes the settings file only. -ApplyTo All/Memory fails for EnableTaskScheduler ("Setting EnableTaskScheduler
+    /// does not support dynamic updating", seen in all 19 failed writes of the 1.1.0 production logs); the value
+    /// takes effect at the restart that follows.
+    /// </summary>
     public static NavAdminScript SetSchedulerState(BCInstallationOptions install) => new(Prelude(install) + """
-        Set-NAVServerConfiguration -ServerInstance $env:BCHM_Instance -KeyName 'EnableTaskScheduler' -KeyValue $env:BCHM_Value -ApplyTo All -Force
+        Set-NAVServerConfiguration -ServerInstance $env:BCHM_Instance -KeyName 'EnableTaskScheduler' -KeyValue $env:BCHM_Value -ApplyTo ConfigFile -Force
         """);
 
     public static NavAdminScript DiscoverServiceName(BCInstallationOptions install) => new(Prelude(install) + """

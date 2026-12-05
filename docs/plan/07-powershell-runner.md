@@ -1,6 +1,6 @@
 # 07 - One robust PowerShell runner
 
-**Status:** In review (branch `feature/powershell-runner`)
+**Status:** Done (PR #5)
 
 ## Problem
 `RunPowerShellAsync` is duplicated in `BCAvailabilityService` and `SchedulerControlService`.

@@ -1,86 +1,101 @@
 using BCHealthMonitor.Configuration;
+using BCHealthMonitor.Services.Scheduler;
 using Microsoft.Extensions.Options;
 
 namespace BCHealthMonitor.Services;
 
+/// <summary>
+/// Level-triggered reconcile loop: every minute, compare what the scheduler should be with what BC runs, and restart
+/// BC when the rules in <see cref="SchedulerPlanner"/> allow it. Blocked reasons are logged only when they change.
+/// </summary>
 public class SchedulerBackgroundService : BackgroundService
 {
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
+
     private readonly ILogger<SchedulerBackgroundService> _logger;
-    private readonly IServiceProvider _serviceProvider;
     private readonly HealthMonitorOptions _options;
+    private readonly IBcServiceControl _bc;
+    private readonly ISchedulerStateStore _store;
+    private readonly RestartExecutor _executor;
+    private readonly TimeProvider _time;
+    private readonly SchedulerLoopStatus _loopStatus;
 
     public SchedulerBackgroundService(
         ILogger<SchedulerBackgroundService> logger,
-        IServiceProvider serviceProvider,
-        IOptions<HealthMonitorOptions> options)
+        IOptions<HealthMonitorOptions> options,
+        IBcServiceControl bc,
+        ISchedulerStateStore store,
+        RestartExecutor executor,
+        TimeProvider time,
+        SchedulerLoopStatus loopStatus)
     {
+        _loopStatus = loopStatus;
         _logger = logger;
-        _serviceProvider = serviceProvider;
         _options = options.Value;
+        _bc = bc;
+        _store = store;
+        _executor = executor;
+        _time = time;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!_options.BCInstance.SchedulerControl.Enabled)
+        _executor.RecoverAfterMonitorRestart();
+
+        var control = _options.BCInstance.SchedulerControl;
+        if (!control.Enabled)
         {
             _logger.LogInformation("Scheduler control is disabled in configuration");
             return;
         }
 
-        _logger.LogInformation("Scheduler background service started. Business hours: {Start} - {End} ({Days})",
-            _options.BCInstance.SchedulerControl.BusinessHours.Start,
-            _options.BCInstance.SchedulerControl.BusinessHours.End,
-            string.Join(", ", _options.BCInstance.SchedulerControl.BusinessHours.Days));
+        _logger.LogInformation(
+            "Scheduler control started. Business hours {Start}-{End} ({Days}, {Timezone}); off {Lead} min before start; AllowRestart={AllowRestart}",
+            control.BusinessHours.Start, control.BusinessHours.End, string.Join(",", control.BusinessHours.Days),
+            control.BusinessHours.Timezone, control.DisableLeadMinutes, control.AllowRestart);
 
-        // Wait for startup delay
         await Task.Delay(TimeSpan.FromSeconds(_options.Server.StartupDelaySeconds + 5), stoppingToken);
 
-        bool? lastBusinessHoursState = null;
-
+        string? lastReason = null;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                using var scope = _serviceProvider.CreateScope();
-                var schedulerService = scope.ServiceProvider.GetRequiredService<ISchedulerControlService>();
-
-                var state = await schedulerService.GetStateAsync();
-                var isBusinessHours = _options.BCInstance.SchedulerControl.BusinessHours.IsBusinessHours(DateTime.UtcNow);
-
-                // Only act if there's no manual override
-                if (!state.OverrideActive)
+                var now = _time.GetUtcNow();
+                if (_store.Current.Override is { } o && o.IsExpired(now))
                 {
-                    // Check if we need to change state
-                    if (lastBusinessHoursState != isBusinessHours)
-                    {
-                        if (isBusinessHours && state.Enabled)
-                        {
-                            // Entering business hours - disable scheduler
-                            _logger.LogInformation("Entering business hours - disabling task scheduler");
-                            await schedulerService.DisableAsync();
-                        }
-                        else if (!isBusinessHours && !state.Enabled)
-                        {
-                            // Leaving business hours - enable scheduler
-                            _logger.LogInformation("Leaving business hours - enabling task scheduler");
-                            await schedulerService.EnableAsync();
-                        }
+                    _logger.LogInformation("Scheduler override expired; back to business-hours control");
+                    _store.Update(s => s with { Override = null });
+                }
 
-                        lastBusinessHoursState = isBusinessHours;
-                    }
-                }
-                else
+                var observed = await _bc.ObserveAsync(stoppingToken);
+                var plan = SchedulerPlanner.PlanAutomatic(now, control, _store.Current, observed);
+                _loopStatus.Set(plan.Reason, now);
+
+                if (plan.Reason != lastReason)
                 {
-                    _logger.LogDebug("Scheduler override active, skipping automatic control");
+                    var level = plan.Kind == PlanKind.Blocked ? LogLevel.Warning : LogLevel.Information;
+                    _logger.Log(level, "Scheduler: {Reason}", plan.Reason);
+                    lastReason = plan.Reason;
                 }
+
+                if (plan.Kind == PlanKind.Restart)
+                {
+                    var result = await _executor.ExecuteAsync(plan.Desired, plan.WriteNeeded, enforceSessionLimit: true, "automatic", stoppingToken);
+                    _logger.LogInformation("Automatic BC restart: {Outcome} - {Message}", result.Outcome, result.Message);
+                    lastReason = null;
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error in scheduler background service");
+                _logger.LogError(ex, "Error in scheduler control loop");
             }
 
-            // Check every minute
-            await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+            await Task.Delay(Interval, stoppingToken);
         }
     }
 }

@@ -11,13 +11,19 @@ public static class HealthEndpoints
             .WithTags("Health");
 
         // GET /health - Aggregate health
-        group.MapGet("/", async (IHealthCheckService healthService) =>
+        group.MapGet("/", async (IHealthCheckService healthService, IDrainState drain) =>
         {
             if (!healthService.IsStartupComplete)
             {
                 return Results.Json(
                     new { status = "Starting", message = "Health monitor is starting up" },
                     statusCode: 503);
+            }
+
+            if (drain.Reason is { } drainReason)
+            {
+                // A BC restart is about to happen or running: take this node out of the load balancer.
+                return Results.Json(new { status = "Draining", message = drainReason }, statusCode: 503);
             }
 
             var result = await healthService.CheckAggregateHealthAsync();
@@ -30,13 +36,19 @@ public static class HealthEndpoints
         .Produces<HealthResult>(504);
 
         // GET /health/client - Client health for load balancer
-        group.MapGet("/client", async (IHealthCheckService healthService) =>
+        group.MapGet("/client", async (IHealthCheckService healthService, IDrainState drain) =>
         {
             if (!healthService.IsStartupComplete)
             {
                 return Results.Json(
                     new { status = "Starting", message = "Health monitor is starting up" },
                     statusCode: 503);
+            }
+
+            if (drain.Reason is { } drainReason)
+            {
+                // A BC restart is about to happen or running: take this node out of the load balancer.
+                return Results.Json(new { status = "Draining", message = drainReason }, statusCode: 503);
             }
 
             var result = await healthService.CheckClientHealthAsync();
@@ -49,13 +61,19 @@ public static class HealthEndpoints
         .Produces<HealthResult>(504);
 
         // GET /health/webservices - Web services health for load balancer
-        group.MapGet("/webservices", async (IHealthCheckService healthService) =>
+        group.MapGet("/webservices", async (IHealthCheckService healthService, IDrainState drain) =>
         {
             if (!healthService.IsStartupComplete)
             {
                 return Results.Json(
                     new { status = "Starting", message = "Health monitor is starting up" },
                     statusCode: 503);
+            }
+
+            if (drain.Reason is { } drainReason)
+            {
+                // A BC restart is about to happen or running: take this node out of the load balancer.
+                return Results.Json(new { status = "Draining", message = drainReason }, statusCode: 503);
             }
 
             var result = await healthService.CheckWebServicesHealthAsync();

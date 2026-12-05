@@ -77,4 +77,13 @@ public class ActiveSessionQueryTests
     {
         Assert.Equal(expected, ActiveSessionQuery.ResolveComputerName(configured, machine));
     }
+
+    [Fact]
+    public void OtherRunningNodesSql_ExcludesThisComputer()
+    {
+        var sql = ActiveSessionQuery.OtherRunningNodesSql;
+
+        Assert.Contains("[Server Computer Name] <> @computer", sql);
+        Assert.Contains("[Status] = 0", sql);
+    }
 }

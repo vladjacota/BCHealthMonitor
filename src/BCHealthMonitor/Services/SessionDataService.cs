@@ -12,6 +12,9 @@ namespace BCHealthMonitor.Services;
 public interface ISessionDataService
 {
     Task<SessionCounts> GetSessionCountsAsync();
+
+    /// <summary>Other nodes of this instance registered as running; null when it can't be determined.</summary>
+    Task<int?> CountOtherRunningNodesAsync();
 }
 
 public class SessionDataService : ISessionDataService
@@ -107,6 +110,37 @@ public class SessionDataService : ISessionDataService
         {
             _logger.LogDebug(ex, "Failed to get session counts from SQL");
             return SessionCounts.Empty("sql", ex.Message);
+        }
+    }
+
+    public async Task<int?> CountOtherRunningNodesAsync()
+    {
+        if (string.IsNullOrEmpty(_options.BCInstance.SqlConnectionString))
+        {
+            return null;
+        }
+
+        var target = ActiveSessionQuery.ResolveInstanceListDatabase(
+            _options.BCInstance.TenantDatabases ?? [], _options.BCInstance.ApplicationDatabase);
+        if (target.Source == InstanceListSource.Unavailable)
+        {
+            return null;
+        }
+
+        try
+        {
+            await using var connection = new SqlConnection(BuildConnectionString(target.Database));
+            await connection.OpenAsync();
+            await using var command = new SqlCommand(ActiveSessionQuery.OtherRunningNodesSql, connection);
+            command.Parameters.AddWithValue("@instance", _instanceName);
+            command.Parameters.AddWithValue("@computer",
+                ActiveSessionQuery.ResolveComputerName(_options.BCInstance.ServerComputerName, Environment.MachineName));
+            return Convert.ToInt32(await command.ExecuteScalarAsync());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not count other running nodes");
+            return null;
         }
     }
 

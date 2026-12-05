@@ -114,9 +114,18 @@ public static class StatusEndpoints
             sb.AppendLine($"        <div class=\"metric\"><span class=\"metric-label\">Status</span><span class=\"metric-value {enabledClass}\">{(health.Scheduler.Enabled ? "Enabled" : "Disabled")}</span></div>");
             sb.AppendLine($"        <div class=\"metric\"><span class=\"metric-label\">Business Hours</span><span class=\"metric-value\">{(health.Scheduler.IsBusinessHours ? "Yes" : "No")}</span></div>");
             sb.AppendLine($"        <div class=\"metric\"><span class=\"metric-label\">Override Active</span><span class=\"metric-value\">{(health.Scheduler.OverrideActive ? "Yes" : "No")}</span></div>");
+            if (health.Scheduler.Halted != null)
+            {
+                sb.AppendLine($"        <div class=\"metric\"><span class=\"metric-label\">Halted</span><span class=\"metric-value unhealthy\">{System.Net.WebUtility.HtmlEncode(health.Scheduler.Halted)}</span></div>");
+            }
+            if (health.Scheduler.Operation != null)
+            {
+                sb.AppendLine($"        <div class=\"metric\"><span class=\"metric-label\">In progress</span><span class=\"metric-value degraded\">{System.Net.WebUtility.HtmlEncode(health.Scheduler.Operation)}</span></div>");
+            }
+            sb.AppendLine($"        <div class=\"metric\"><span class=\"metric-label\">Restart pending</span><span class=\"metric-value {(health.Scheduler.RestartPending ? "degraded" : "")}\">{(health.Scheduler.RestartPending ? "Yes" : "No")}</span></div>");
             if (!string.IsNullOrEmpty(health.Scheduler.Reason))
             {
-                sb.AppendLine($"        <div class=\"metric\"><span class=\"metric-label\">Reason</span><span class=\"metric-value\" style=\"color: #94a3b8;\">{health.Scheduler.Reason}</span></div>");
+                sb.AppendLine($"        <div class=\"metric\"><span class=\"metric-label\">Reason</span><span class=\"metric-value\" style=\"color: #94a3b8;\">{System.Net.WebUtility.HtmlEncode(health.Scheduler.Reason)}</span></div>");
             }
         }
         sb.AppendLine("      </div>");

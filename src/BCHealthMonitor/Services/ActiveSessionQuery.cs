@@ -29,6 +29,15 @@ public static class ActiveSessionQuery
           AND [Status] = 0
         """;
 
+    /// <summary>Other nodes of the same instance registered as running (farm check before a restart).</summary>
+    public const string OtherRunningNodesSql = """
+        SELECT COUNT(*)
+        FROM [dbo].[Server Instance]
+        WHERE [Server Instance Name] = @instance
+          AND [Server Computer Name] <> @computer
+          AND [Status] = 0
+        """;
+
     /// <summary>
     /// Builds the per-node count query. <paramref name="runningInstanceIdCount"/> is null when the running
     /// instance list is unavailable; 0 means the list is known and empty, so no query is needed (returns null).
