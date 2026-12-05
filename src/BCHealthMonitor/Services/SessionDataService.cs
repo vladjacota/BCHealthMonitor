@@ -73,13 +73,27 @@ public class SessionDataService : ISessionDataService
 
         try
         {
+            var computer = ActiveSessionQuery.ResolveComputerName(
+                _options.BCInstance.ServerComputerName, Environment.MachineName);
+
+            // IDs of this node's running instances; null when the list can't be read (multitenant without
+            // ApplicationDatabase), in which case we filter by name + computer only.
+            var runningIds = await GetRunningInstanceIdsAsync(computer);
+            var countSql = ActiveSessionQuery.BuildCountSql(runningIds?.Count);
+            if (countSql == null)
+            {
+                _logger.LogDebug("Instance {Instance} on {Computer} is not registered as running; 0 sessions",
+                    _instanceName, computer);
+                return SessionCounts.FromSql(0, 0, 0);
+            }
+
             // Determine which databases to query
             IEnumerable<string?> databasesToQuery = _options.BCInstance.TenantDatabases != null && _options.BCInstance.TenantDatabases.Count > 0
                 ? _options.BCInstance.TenantDatabases.Cast<string?>()
                 : new List<string?> { null }; // null means use connection string as-is (single database)
 
             // Query all tenant databases in parallel
-            var tasks = databasesToQuery.Select(tenantDb => QueryTenantDatabaseAsync(tenantDb)).ToList();
+            var tasks = databasesToQuery.Select(tenantDb => QueryTenantDatabaseAsync(tenantDb, countSql, computer, runningIds)).ToList();
             var results = await Task.WhenAll(tasks);
 
             // Aggregate results from all tenants
@@ -96,29 +110,60 @@ public class SessionDataService : ISessionDataService
         }
     }
 
-    private async Task<(int webClient, int webService, int background)> QueryTenantDatabaseAsync(string? tenantDb)
+    private string BuildConnectionString(string? database) => database != null
+        ? _options.BCInstance.SqlConnectionString.Replace("{database}", database, StringComparison.OrdinalIgnoreCase)
+        : _options.BCInstance.SqlConnectionString;
+
+    private async Task<IReadOnlyList<int>?> GetRunningInstanceIdsAsync(string computer)
+    {
+        var target = ActiveSessionQuery.ResolveInstanceListDatabase(
+            _options.BCInstance.TenantDatabases ?? [], _options.BCInstance.ApplicationDatabase);
+
+        if (target.Source == InstanceListSource.Unavailable)
+        {
+            _logger.LogDebug("Multitenant without BCInstance:ApplicationDatabase; filtering sessions by name and computer only");
+            return null;
+        }
+
+        await using var connection = new SqlConnection(BuildConnectionString(target.Database));
+        await connection.OpenAsync();
+        await using var command = new SqlCommand(ActiveSessionQuery.RunningInstanceIdsSql, connection);
+        command.Parameters.AddWithValue("@instance", _instanceName);
+        command.Parameters.AddWithValue("@computer", computer);
+
+        var ids = new List<int>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            ids.Add(reader.GetInt32(0));
+        }
+        return ids;
+    }
+
+    private async Task<(int webClient, int webService, int background)> QueryTenantDatabaseAsync(
+        string? tenantDb, string countSql, string computer, IReadOnlyList<int>? runningIds)
     {
         var webClient = 0;
         var webService = 0;
         var background = 0;
 
-        var connString = tenantDb != null
-            ? _options.BCInstance.SqlConnectionString.Replace("{database}", tenantDb, StringComparison.OrdinalIgnoreCase)
-            : _options.BCInstance.SqlConnectionString;
-
-        await using var connection = new SqlConnection(connString);
+        await using var connection = new SqlConnection(BuildConnectionString(tenantDb));
         await connection.OpenAsync();
 
         _logger.LogDebug("Querying Active Session table in database: {Database}",
             tenantDb ?? connection.Database);
 
-        // Query active sessions grouped by client type
-        const string query = @"
-            SELECT [Client Type], COUNT(*) as SessionCount
-            FROM [dbo].[Active Session]
-            GROUP BY [Client Type]";
+        await using var command = new SqlCommand(countSql, connection);
+        command.Parameters.AddWithValue("@instance", _instanceName);
+        command.Parameters.AddWithValue("@computer", computer);
+        if (runningIds != null)
+        {
+            for (var i = 0; i < runningIds.Count; i++)
+            {
+                command.Parameters.AddWithValue($"@id{i}", runningIds[i]);
+            }
+        }
 
-        await using var command = new SqlCommand(query, connection);
         await using var reader = await command.ExecuteReaderAsync();
 
         while (await reader.ReadAsync())

@@ -1,6 +1,6 @@
 # 03 - Fix Active Session "Client Type" mapping
 
-**Status:** In review (branch `feature/client-type-mapping`) - web client (7) still to confirm live
+**Status:** Done (PR #3)
 
 ## Problem
 `SessionDataService.QueryTenantDatabaseAsync` maps `[Client Type]` ordinals with a made-up enum
@@ -43,5 +43,5 @@ Client-session protection and the web-service threshold therefore react to the w
   The old code had mixed in `NavClientType`, a different enum with a different order.
 - Live on NMD-DEV-TST: one OData call -> Client Type 2 in `NMD_T_MASTER`; the monitor reports
   `web_service: 1, web_client: 0` (before the fix it would have reported 1 web client).
-- Still open: open the web client on NMD-DEV-TST and confirm the session is 7 and is counted as `web_client`.
+- Web client on NMD-DEV-TST -> Client Type 7; monitor reports `web_client: 1, web_service: 1` (matches SQL).
 - `ClientTypeClassifier` + 17 test cases; `docs/CLIENT_TYPE_ENUM.md` rewritten.

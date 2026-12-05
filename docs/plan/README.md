@@ -10,10 +10,10 @@ acceptance criteria, how to verify, and decisions that need the owner. A step fi
 |----|------|--------|-------------|
 | 01 | [.NET 10 upgrade](01-net10.md) | Done | #1 |
 | 02 | [Tests, CI, CLAUDE.md](02-tests-ci.md) | Done | #2 |
-| 03 | [Fix Client Type mapping](03-client-type-mapping.md) | In review - web client check pending | `feature/client-type-mapping` |
-| 04 | [Per-node session counts](04-per-node-sessions.md) | Todo | |
-| 05 | [Scheduler control that actually works](05-scheduler-control.md) | Todo - needs decision | |
-| 06 | [Secure the control endpoints](06-endpoint-security.md) | Todo - needs decision | |
+| 03 | [Fix Client Type mapping](03-client-type-mapping.md) | Done | #3 |
+| 04 | [Per-node session counts](04-per-node-sessions.md) | In review | `feature/per-node-sessions` |
+| 05 | [Scheduler control that actually works](05-scheduler-control.md) | Todo (A: planned restart) | |
+| 06 | [Secure the control endpoints](06-endpoint-security.md) | Todo (API key) | |
 | 07 | [One robust PowerShell runner](07-powershell-runner.md) | Todo | |
 | 08 | [Version detection + ServiceName](08-version-servicename.md) | Todo | |
 | 09 | [Probe timeouts](09-probe-timeouts.md) | Todo | |
