@@ -126,6 +126,7 @@ try
     builder.Services.AddSingleton<ISchedulerStateStore, SchedulerStateStore>();
     builder.Services.AddSingleton<IBcServiceControl, BcServiceControl>();
     builder.Services.AddSingleton<RestartExecutor>();
+    builder.Services.AddSingleton<SchedulerLoopStatus>();
     builder.Services.AddSingleton<ISchedulerControlService, SchedulerControlService>();
     builder.Services.AddSingleton<IBCAvailabilityService, BCAvailabilityService>();
     builder.Services.AddSingleton<IStartupStateService, StartupStateService>();

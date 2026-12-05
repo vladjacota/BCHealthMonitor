@@ -343,10 +343,16 @@ therefore restarts the BC service to change it, and only when `SchedulerControl:
 - **Every restart:** health endpoints answer 503 "Draining" (`DrainSeconds`), sessions are re-checked (automatic
   only), `EnableTaskScheduler` is written, the service is restarted, the monitor waits until BC answers
   (`RestartTimeoutSeconds`), then reports healthy again. If the session check fails, nothing is written.
-- **Guards:** at most `MaxRestartsPerDay` restarts in 24 h; one restart at a time; `RequiredOtherRunningNodes`
-  refuses to restart while other farm nodes are down (restart windows of farm nodes must not overlap). Any failure
-  (access denied, BC not coming back, monitor restarted mid-restart) **halts** automatic control until
-  `DELETE /scheduler/override`.
+- **Guards:** at most `MaxRestartsPerDay` restarts in 24 h; one restart at a time. Any failure (access denied, BC
+  not coming back, monitor restarted mid-restart) **halts** automatic control until `DELETE /scheduler/override`.
+- **Farms: automatic restarts are not farm-safe yet.** All nodes use the same business-hours boundaries, so they would
+  restart in the same minute. Set `AllowRestart` to `true` on one node at a time. `RequiredOtherRunningNodes` is only
+  a coarse check (two nodes checking in the same minute both still see each other as running).
+- **Watch for "restart pending":** the evening switch-on needs `MaxClientSessionsForRestart` (default 0) client
+  sessions. Terminals that stay logged in overnight keep the scheduler off, so job queue entries don't run. Alert on
+  `bc_health_scheduler_restart_pending == 1` for more than an hour.
+- **Restart budget:** a temporary override (`?duration=`) costs two restarts (on, and back at expiry). A confirmed
+  manual restart still drains for `DrainSeconds` first.
 - **State** (override, restart log, halt) is kept in `scheduler-state.json` next to the exe (`StateFile`).
 - The current value is read from the instance's `CustomSettings.config` (no PowerShell). Writing uses
   `Set-NAVServerConfiguration`, and restarting uses the Windows service, so the monitor's service account needs

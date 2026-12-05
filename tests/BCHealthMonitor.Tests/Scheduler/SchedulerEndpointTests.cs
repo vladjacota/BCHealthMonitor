@@ -18,6 +18,7 @@ public class SchedulerEndpointTests
     private sealed class ScriptedScheduler(SchedulerChangeResult result) : ISchedulerControlService
     {
         public bool? IsSchedulerEnabled => null;
+        public bool RestartPending => false;
         public Task<SchedulerState> GetStateAsync() => Task.FromResult(new SchedulerState());
         public Task<SchedulerChangeResult> RequestChangeAsync(bool enable, TimeSpan? duration, string? confirmToken) => Task.FromResult(result);
         public Task ClearOverrideAsync() => Task.CompletedTask;

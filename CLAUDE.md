@@ -47,5 +47,15 @@ database `NMD-AL-DEV` on `localhost`).
   real instance without asking the user first.
 - An IT-managed Defender ASR rule may block freshly built unsigned exes ("Access is denied"). Don't try to
   bypass it; run the `.dll` with `dotnet` instead, or retry later.
-- BC facts verified so far (don't re-derive): `EnableTaskScheduler` is **not** dynamically updatable (needs an
-  NST restart). The BC MCP server / Admin Center MCP are BC online only.
+- BC facts verified so far (don't re-derive):
+  - `EnableTaskScheduler` is **not** dynamically updatable: `Set-NAVServerConfiguration -ApplyTo All` fails with
+    "does not support dynamic updating" (all 19 failed writes in the 1.1.0 logs). Use `-ApplyTo ConfigFile` + restart.
+  - The instance's `CustomSettings.config` (via service ImagePath) is readable **without** admin rights; the NST
+    process start time and the NAV management cmdlets need admin rights.
+  - `[Active Session].[Client Type]` = `Microsoft.Dynamics.Nav.Types.ClientType` (2 = web service, 7 = web client),
+    not `NavClientType`. See `docs/CLIENT_TYPE_ENUM.md`.
+  - `[Server Instance].[Status]`: 0 = running, 1 = stopped. Multitenant: `[Active Session]` is in the tenant DB,
+    the authoritative `[Server Instance]` in the application DB (tenant DBs can hold a stale copy).
+  - The BC MCP server / Admin Center MCP are BC online only.
+- Tests that start the app in-process (`WebApplicationFactory`) go in the `WebHost` collection (Serilog's global
+  bootstrap logger can't be frozen by two hosts at once).

@@ -37,6 +37,7 @@ public class HealthCheckService : IHealthCheckService
     private static readonly Gauge SessionsWebServiceGauge = Metrics.CreateGauge("bc_health_sessions_webservice", "Web service sessions");
     private static readonly Gauge SessionsBackgroundGauge = Metrics.CreateGauge("bc_health_sessions_background", "Background sessions");
     private static readonly Gauge SchedulerEnabledGauge = Metrics.CreateGauge("bc_health_scheduler_enabled", "Task scheduler enabled (1=yes, 0=no, -1=unknown)");
+    private static readonly Gauge SchedulerRestartPendingGauge = Metrics.CreateGauge("bc_health_scheduler_restart_pending", "A BC restart is needed to reach the desired scheduler state (1=yes): alert if it stays 1 for hours");
     private static readonly Gauge HealthStatusGauge = Metrics.CreateGauge("bc_health_status", "Overall health status (1=healthy, 0=unhealthy)", "endpoint");
 
     public HealthCheckService(
@@ -372,7 +373,10 @@ public class HealthCheckService : IHealthCheckService
                 IsBusinessHours = schedulerState.IsBusinessHours,
                 OverrideActive = schedulerState.OverrideActive,
                 OverrideExpires = schedulerState.OverrideExpires,
-                Reason = schedulerState.Reason
+                Reason = schedulerState.Reason,
+                RestartPending = schedulerState.RestartPending,
+                Halted = schedulerState.Halted,
+                Operation = schedulerState.Operation
             };
 
             result.Checks["scheduler"] = new CheckResult
@@ -556,6 +560,7 @@ public class HealthCheckService : IHealthCheckService
         var isHealthy = result.Status == Models.HealthStatus.Healthy || result.Status == Models.HealthStatus.Degraded;
         HealthStatusGauge.WithLabels(metricLabel).Set(isHealthy ? 1 : 0);
         SchedulerEnabledGauge.Set(_schedulerService.IsSchedulerEnabled switch { true => 1, false => 0, null => -1 });
+        SchedulerRestartPendingGauge.Set(_schedulerService.RestartPending ? 1 : 0);
 
         return result;
     }

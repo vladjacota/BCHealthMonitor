@@ -22,6 +22,9 @@ public interface ISchedulerControlService
 
     /// <summary>Best known scheduler value; null if unknown.</summary>
     bool? IsSchedulerEnabled { get; }
+
+    /// <summary>A BC restart is needed to reach the desired scheduler state (from the last state read).</summary>
+    bool RestartPending { get; }
 }
 
 public class SchedulerControlService : ISchedulerControlService
@@ -35,6 +38,7 @@ public class SchedulerControlService : ISchedulerControlService
     private readonly RestartExecutor _executor;
     private readonly IDrainState _drain;
     private readonly TimeProvider _time;
+    private readonly SchedulerLoopStatus _loopStatus;
     private readonly object _pendingGate = new();
     private PendingConfirmation? _pending;
     private volatile SchedulerState? _last;
@@ -46,8 +50,10 @@ public class SchedulerControlService : ISchedulerControlService
         ISchedulerStateStore store,
         RestartExecutor executor,
         IDrainState drain,
-        TimeProvider time)
+        TimeProvider time,
+        SchedulerLoopStatus loopStatus)
     {
+        _loopStatus = loopStatus;
         _logger = logger;
         _options = options.Value.BCInstance.SchedulerControl;
         _bc = bc;
@@ -58,6 +64,7 @@ public class SchedulerControlService : ISchedulerControlService
     }
 
     public bool? IsSchedulerEnabled => _last is { } s ? (s.Effective ?? s.Configured) : null;
+    public bool RestartPending => _last?.RestartPending ?? false;
 
     public async Task<SchedulerState> GetStateAsync()
     {
@@ -89,7 +96,10 @@ public class SchedulerControlService : ISchedulerControlService
                 { ExpiresUtc: null } => SchedulerOverrideType.ManualDisable,
                 _ => SchedulerOverrideType.TemporaryDisable
             },
-            Reason = _executor.CurrentOperation ?? (activeOverride != null ? $"Manual override ({(activeOverride.Enable ? "on" : "off")}): {plan.Reason}" : plan.Reason),
+            Reason = _executor.CurrentOperation
+                     ?? (persisted.Halted is { } h ? $"Halted: {h}. Check BC, then clear with DELETE /scheduler/override" : null)
+                     ?? (activeOverride != null ? $"Manual override ({(activeOverride.Enable ? "on" : "off")}): " : "")
+                        + (_options.Enabled && _loopStatus.LastReason is { } loopReason ? loopReason : plan.Reason),
             Halted = persisted.Halted,
             Operation = _executor.CurrentOperation ?? _drain.Reason,
             RestartsLast24h = persisted.RestartsInLast24h(now),

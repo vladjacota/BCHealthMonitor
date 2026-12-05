@@ -35,7 +35,7 @@ public class SchedulerControlServiceTests
         var drain = new DrainState();
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
         var executor = new RestartExecutor(bc, store, drain, time, Options.Create(options), NullLogger<RestartExecutor>.Instance) { PollInterval = TimeSpan.Zero };
-        var service = new SchedulerControlService(NullLogger<SchedulerControlService>.Instance, Options.Create(options), bc, store, executor, drain, time);
+        var service = new SchedulerControlService(NullLogger<SchedulerControlService>.Instance, Options.Create(options), bc, store, executor, drain, time, new SchedulerLoopStatus());
         return (service, bc, store, time);
     }
 
@@ -135,6 +135,18 @@ public class SchedulerControlServiceTests
 
         Assert.Null(store.Current.Halted);
         Assert.Null(store.Current.Override);
+    }
+
+    [Fact]
+    public async Task Halt_IsVisibleEvenWhenInSync()
+    {
+        var (service, _, store, _) = Create(); // in sync: business hours, configured off
+        store.Update(s => s with { Halted = "BC did not answer within 600s" });
+
+        var state = await service.GetStateAsync();
+
+        Assert.Equal("BC did not answer within 600s", state.Halted);
+        Assert.StartsWith("Halted:", state.Reason);
     }
 
     [Fact]

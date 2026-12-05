@@ -18,6 +18,7 @@ public class ControlEndpointSecurityTests
     {
         public int Changes;
         public bool? IsSchedulerEnabled => false;
+        public bool RestartPending => false;
         public Task<SchedulerState> GetStateAsync() => Task.FromResult(new SchedulerState { Reason = "fake" });
         public Task<SchedulerChangeResult> RequestChangeAsync(bool enable, TimeSpan? duration, string? confirmToken)
         {

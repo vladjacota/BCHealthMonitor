@@ -39,8 +39,9 @@
    `CustomSettings.config` write time with the NST process start time.
 6. **Permissions:** access denied is a terminal state (no retry storm; production logged 1,695 warnings), shown on
    `/status`. Check which account `install.ps1` uses and that it may stop/start the NST.
-7. **Farms:** document that per-node windows must not overlap; refuse to restart while another node of the same
-   instance is not running (`[Server Instance]`, step 04).
+7. **Farms:** automatic restarts are **not farm-safe yet** (all nodes share the boundaries; the
+   `RequiredOtherRunningNodes` check races). Documented: enable `AllowRestart` on one node at a time. Follow-up:
+   per-node offset or a lease (e.g. a SQL app lock) so only one node restarts at a time.
 8. **Loop guards:** max restarts per day; persisted "restart in progress" record so a monitor restart mid-operation
    cannot restart BC twice; if BC does not come back within a timeout, stop automatic control, report Unhealthy,
    no retry.

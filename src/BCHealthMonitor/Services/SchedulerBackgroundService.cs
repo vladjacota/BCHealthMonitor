@@ -18,6 +18,7 @@ public class SchedulerBackgroundService : BackgroundService
     private readonly ISchedulerStateStore _store;
     private readonly RestartExecutor _executor;
     private readonly TimeProvider _time;
+    private readonly SchedulerLoopStatus _loopStatus;
 
     public SchedulerBackgroundService(
         ILogger<SchedulerBackgroundService> logger,
@@ -25,8 +26,10 @@ public class SchedulerBackgroundService : BackgroundService
         IBcServiceControl bc,
         ISchedulerStateStore store,
         RestartExecutor executor,
-        TimeProvider time)
+        TimeProvider time,
+        SchedulerLoopStatus loopStatus)
     {
+        _loopStatus = loopStatus;
         _logger = logger;
         _options = options.Value;
         _bc = bc;
@@ -67,6 +70,7 @@ public class SchedulerBackgroundService : BackgroundService
 
                 var observed = await _bc.ObserveAsync(stoppingToken);
                 var plan = SchedulerPlanner.PlanAutomatic(now, control, _store.Current, observed);
+                _loopStatus.Set(plan.Reason, now);
 
                 if (plan.Reason != lastReason)
                 {

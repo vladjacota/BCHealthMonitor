@@ -32,17 +32,40 @@ public sealed class BcServiceControl : IBcServiceControl
 
     private string ServiceName => NstConfigLocator.ServiceName(_options.BCInstance.Name, _options.BCInstance.ServiceName);
 
+    private NstImagePath? ReadImagePath()
+    {
+        using var key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServiceName}");
+        return key?.GetValue("ImagePath") is string imagePath ? NstConfigLocator.ParseImagePath(imagePath) : null;
+    }
+
+    /// <summary>
+    /// Standard installs: NavAdminTool.ps1 next to the instance's own server exe, so the admin tool version matches
+    /// the instance (1.1.0 used the newest installed version: "27.0 tool vs 28.0 instance" errors).
+    /// </summary>
+    private string ResolveAdminToolPath()
+    {
+        var install = _options.BCInstance.Installation;
+        if (string.IsNullOrEmpty(install.AdminToolPath) && !NavAdminScripts.IsLSUpdateService(install) &&
+            ReadImagePath() is { } image && Path.GetDirectoryName(image.ExePath) is { } dir)
+        {
+            var own = Path.Combine(dir, "NavAdminTool.ps1");
+            if (File.Exists(own))
+            {
+                return own;
+            }
+        }
+        return NavAdminScripts.ResolveAdminToolPath(install, out _);
+    }
+
     public Task<SchedulerSetting> ReadSettingAsync(CancellationToken cancellationToken)
     {
         try
         {
-            using var key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServiceName}");
-            if (key?.GetValue("ImagePath") is not string imagePath)
+            if (ReadImagePath() is not { } parsed)
             {
                 return Task.FromResult(new SchedulerSetting(null, null, $"Service {ServiceName} not found"));
             }
 
-            var parsed = NstConfigLocator.ParseImagePath(imagePath);
             var mainConfig = parsed.ConfigPath ?? FirstExisting(
                 Path.ChangeExtension(parsed.ExePath, ".dll.config"), parsed.ExePath + ".config");
             if (mainConfig == null || !File.Exists(mainConfig))
@@ -92,7 +115,7 @@ public sealed class BcServiceControl : IBcServiceControl
     public async Task<ControlResult> WriteSchedulerSettingAsync(bool value, CancellationToken cancellationToken)
     {
         var install = _options.BCInstance.Installation;
-        var adminToolPath = NavAdminScripts.ResolveAdminToolPath(install, out _);
+        var adminToolPath = ResolveAdminToolPath();
         var result = await _powerShell.RunAsync(
             NavAdminScripts.SetSchedulerState(install).Text,
             NavAdminScripts.Parameters(install, _options.BCInstance.Name, adminToolPath, value ? "true" : "false"),

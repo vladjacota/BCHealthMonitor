@@ -239,6 +239,16 @@ public class BusinessHoursOptions
     public TimeOnly StartTime => TimeOnly.Parse(Start);
     public TimeOnly EndTime => TimeOnly.Parse(End);
 
+    /// <summary>False when <see cref="Timezone"/> is not a known Windows/IANA zone; restarts are then refused.</summary>
+    public bool TimezoneIsValid
+    {
+        get
+        {
+            try { TimeZoneInfo.FindSystemTimeZoneById(Timezone); return true; }
+            catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException) { return false; }
+        }
+    }
+
     public bool IsBusinessHours(DateTime utcNow)
     {
         try

@@ -113,6 +113,12 @@ public static class SchedulerPlanner
                 $"Halted: {halted}. Check BC, then clear with DELETE /scheduler/override");
         }
 
+        if (!options.BusinessHours.TimezoneIsValid)
+        {
+            return new(PlanKind.Blocked, desired, write,
+                $"BusinessHours:Timezone '{options.BusinessHours.Timezone}' is not a known time zone; no restarts until it is fixed");
+        }
+
         if (!options.AllowRestart)
         {
             return new(PlanKind.Blocked, desired, write,

@@ -183,6 +183,18 @@ public class SchedulerPlannerTests
     }
 
     [Fact]
+    public void InvalidTimezone_BlocksRestarts()
+    {
+        var options = Options();
+        options.BusinessHours.Timezone = "Europe/Bucharestt";
+
+        var plan = SchedulerPlanner.PlanAutomatic(Local(7, 45), options, Empty, Obs(true, true));
+
+        Assert.Equal(PlanKind.Blocked, plan.Kind);
+        Assert.Contains("time zone", plan.Reason);
+    }
+
+    [Fact]
     public void ConfiguredUnreadable_Blocked()
     {
         var plan = SchedulerPlanner.PlanAutomatic(Local(7, 45), Options(), Empty, Obs(null, null));
