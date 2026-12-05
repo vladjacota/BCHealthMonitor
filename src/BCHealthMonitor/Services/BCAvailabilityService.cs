@@ -27,6 +27,7 @@ public class BCAvailabilityService : IBCAvailabilityService
     private readonly HttpClient _httpClient;
     private readonly string _instanceName;
     private readonly string _installationType;
+    private readonly IPowerShellRunner _powerShell;
     
     private string? _cachedServiceName;
     private readonly SemaphoreSlim _serviceNameLock = new(1, 1);
@@ -37,9 +38,11 @@ public class BCAvailabilityService : IBCAvailabilityService
     public BCAvailabilityService(
         ILogger<BCAvailabilityService> logger,
         IOptions<HealthMonitorOptions> options,
-        IHttpClientFactory httpClientFactory)
+        IHttpClientFactory httpClientFactory,
+        IPowerShellRunner powerShell)
     {
         _logger = logger;
+        _powerShell = powerShell;
         _options = options.Value;
         _httpClient = httpClientFactory.CreateClient("BCApi");
         _instanceName = _options.BCInstance.Name;
@@ -456,166 +459,21 @@ public class BCAvailabilityService : IBCAvailabilityService
 
     private async Task<string?> DiscoverServiceNameViaPowerShellAsync()
     {
-        try
+        var install = _options.BCInstance.Installation;
+        var adminToolPath = NavAdminScripts.ResolveAdminToolPath(install, out _);
+        var result = await _powerShell.RunAsync(
+            NavAdminScripts.DiscoverServiceName(install).Text,
+            NavAdminScripts.Parameters(install, _instanceName, adminToolPath),
+            TimeSpan.FromSeconds(30));
+
+        var serviceName = result.StdOut.Trim();
+        if (result.Success && serviceName.StartsWith("MicrosoftDynamicsNavServer$", StringComparison.OrdinalIgnoreCase))
         {
-            var script = BuildServiceDiscoveryScript();
-            var result = await RunPowerShellAsync(script);
-            
-            var serviceName = result.Trim();
-            if (!string.IsNullOrEmpty(serviceName) && serviceName.StartsWith("MicrosoftDynamicsNavServer$"))
-            {
-                return serviceName;
-            }
-
-            _logger.LogDebug("PowerShell service discovery returned unexpected result: {Result}", result);
-            return null;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "PowerShell service discovery failed, will use fallback pattern");
-            return null;
-        }
-    }
-
-    private string BuildServiceDiscoveryScript()
-    {
-        return _installationType.Equals("LSUpdateService", StringComparison.OrdinalIgnoreCase)
-            ? BuildLSUpdateServiceDiscoveryScript()
-            : BuildStandardDiscoveryScript();
-    }
-
-    private string BuildStandardDiscoveryScript()
-    {
-        var adminToolPath = GetStandardAdminToolPath();
-        
-        return $@"
-$ErrorActionPreference = 'Stop'
-try {{
-    Import-Module '{adminToolPath}' -ErrorAction Stop
-    $instance = Get-NAVServerInstance '{_instanceName}' -ErrorAction Stop
-    $instance.Name
-}} catch {{
-    # Return empty on failure - caller will use fallback
-    ''
-}}
-";
-    }
-
-    private string BuildLSUpdateServiceDiscoveryScript()
-    {
-        var sb = new System.Text.StringBuilder();
-        sb.AppendLine("$ErrorActionPreference = 'Stop'");
-        sb.AppendLine("try {");
-        
-        if (!string.IsNullOrEmpty(_options.BCInstance.Installation.GocModulePath))
-        {
-            sb.AppendLine($"    Import-Module '{_options.BCInstance.Installation.GocModulePath}' -ErrorAction Stop");
-        }
-        
-        sb.AppendLine($@"
-    $BcServer = Get-GocInstalledPackage -Id 'bc-server' -InstanceName '{_instanceName}'
-    if (!$BcServer) {{
-        ''
-        return
-    }}
-
-    # Import PowerShell Modules based on version
-    if ([version]$BcServer.Version -lt [version]'24.0.0.0') {{
-        Import-Module (Join-Path $BcServer.Info.ServerDir 'Microsoft.Dynamics.Nav.Management.dll') -Global
-    }} else {{
-        $managementFolder = Join-Path -Path $BcServer.Info.ServerDir -ChildPath 'Management'
-        Import-Module (Join-Path -Path $managementFolder -ChildPath 'Microsoft.Dynamics.Nav.Management.dll') -NoClobber -Global
-    }}
-
-    $instance = Get-NAVServerInstance '{_instanceName}' -ErrorAction Stop
-    $instance.Name
-}} catch {{
-    ''
-}}
-");
-        return sb.ToString();
-    }
-
-    private string GetStandardAdminToolPath()
-    {
-        // If explicit path provided, use it
-        if (!string.IsNullOrEmpty(_options.BCInstance.Installation.AdminToolPath))
-        {
-            return _options.BCInstance.Installation.AdminToolPath;
+            return serviceName;
         }
 
-        // If version specified, use it
-        if (!string.IsNullOrEmpty(_options.BCInstance.Installation.Version))
-        {
-            return $@"C:\Program Files\Microsoft Dynamics 365 Business Central\{_options.BCInstance.Installation.Version}\Service\NavAdminTool.ps1";
-        }
-
-        // Try to auto-detect - find newest version
-        var bcPath = @"C:\Program Files\Microsoft Dynamics 365 Business Central";
-        if (Directory.Exists(bcPath))
-        {
-            var versions = Directory.GetDirectories(bcPath)
-                .Select(d => new DirectoryInfo(d).Name)
-                .Where(n => int.TryParse(n, out _))
-                .OrderByDescending(n => int.Parse(n))
-                .ToList();
-
-            if (versions.Count > 0)
-            {
-                var latestVersion = versions.First();
-                _logger.LogDebug("Auto-detected BC version: {Version}", latestVersion);
-                return $@"C:\Program Files\Microsoft Dynamics 365 Business Central\{latestVersion}\Service\NavAdminTool.ps1";
-            }
-        }
-
-        // Fallback
-        _logger.LogWarning("Could not auto-detect BC version for admin tool path");
-        return @"C:\Program Files\Microsoft Dynamics 365 Business Central\240\Service\NavAdminTool.ps1";
-    }
-
-    private async Task<string> RunPowerShellAsync(string script)
-    {
-        var scriptFile = Path.GetTempFileName() + ".ps1";
-        await File.WriteAllTextAsync(scriptFile, script);
-        
-        try
-        {
-            using var process = new Process
-            {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = "powershell.exe",
-                    Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{scriptFile}\"",
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true
-                }
-            };
-
-            process.Start();
-            
-            var output = await process.StandardOutput.ReadToEndAsync();
-            var error = await process.StandardError.ReadToEndAsync();
-            
-            // Wait with timeout
-            var completed = await Task.Run(() => process.WaitForExit(10000));
-            if (!completed)
-            {
-                try { process.Kill(); } catch { }
-                throw new System.TimeoutException("PowerShell script timed out");
-            }
-
-            if (!string.IsNullOrEmpty(error))
-            {
-                _logger.LogDebug("PowerShell stderr: {Error}", error);
-            }
-
-            return output;
-        }
-        finally
-        {
-            try { File.Delete(scriptFile); } catch { }
-        }
+        _logger.LogDebug("PowerShell service discovery gave no service name (exit {ExitCode}, timed out {TimedOut}); using fallback pattern",
+            result.ExitCode, result.TimedOut);
+        return null;
     }
 }

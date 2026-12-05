@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.Text;
 using BCHealthMonitor.Configuration;
 using BCHealthMonitor.Models;
 using Microsoft.Extensions.Options;
@@ -27,14 +25,18 @@ public class SchedulerControlService : ISchedulerControlService
     private DateTime _lastStateCheck = DateTime.MinValue;
     private readonly TimeSpan _stateCacheDuration = TimeSpan.FromSeconds(30);
     private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly IPowerShellRunner _powerShell;
+    private static readonly TimeSpan PowerShellTimeout = TimeSpan.FromSeconds(60);
 
     public bool IsSchedulerEnabled => _lastKnownState;
 
     public SchedulerControlService(
         ILogger<SchedulerControlService> logger,
-        IOptions<HealthMonitorOptions> options)
+        IOptions<HealthMonitorOptions> options,
+        IPowerShellRunner powerShell)
     {
         _logger = logger;
+        _powerShell = powerShell;
         _options = options.Value;
         _instanceName = _options.BCInstance.Name;
         _installationType = _options.BCInstance.Installation.Type;
@@ -166,227 +168,58 @@ public class SchedulerControlService : ISchedulerControlService
             return _lastKnownState;
         }
 
-        try
+        var result = await RunNavAdminAsync(NavAdminScripts.GetSchedulerState(_options.BCInstance.Installation));
+        if (!result.Success)
         {
-            var script = BuildGetSchedulerStateScript();
-            var result = await RunPowerShellAsync(script);
-            _lastKnownState = result.Trim().Equals("true", StringComparison.OrdinalIgnoreCase);
-            _lastStateCheck = DateTime.UtcNow;
+            _logger.LogWarning("Failed to get scheduler state from BC ({Reason}), using last known state: {State}",
+                Describe(result), _lastKnownState);
             return _lastKnownState;
         }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to get scheduler state from BC, using last known state: {State}", _lastKnownState);
-            return _lastKnownState;
-        }
+
+        _lastKnownState = result.StdOut.Trim().Equals("true", StringComparison.OrdinalIgnoreCase);
+        _lastStateCheck = DateTime.UtcNow;
+        return _lastKnownState;
     }
 
     private async Task<bool> SetSchedulerStateAsync(bool enabled)
     {
-        try
-        {
-            var script = BuildSetSchedulerStateScript(enabled);
-            var result = await RunPowerShellAsync(script);
-            var success = result.Contains("SUCCESS");
+        var result = await RunNavAdminAsync(
+            NavAdminScripts.SetSchedulerState(_options.BCInstance.Installation),
+            value: enabled ? "true" : "false");
 
-            if (success)
-            {
-                _lastKnownState = enabled;
-                _lastStateCheck = DateTime.UtcNow; // Update cache timestamp
-                _logger.LogInformation("Scheduler state changed to: {Enabled}", enabled);
-            }
-            else
-            {
-                _logger.LogError("Failed to set scheduler state. PowerShell output: {Output}", result);
-            }
-
-            return success;
-        }
-        catch (Exception ex)
+        if (!result.Success)
         {
-            _logger.LogError(ex, "Failed to set scheduler state to {Enabled}", enabled);
+            _logger.LogError("Failed to set scheduler state to {Enabled} ({Reason})", enabled, Describe(result));
             return false;
         }
+
+        _lastKnownState = enabled;
+        _lastStateCheck = DateTime.UtcNow; // Update cache timestamp
+        _logger.LogInformation("Scheduler state changed to: {Enabled}", enabled);
+        return true;
     }
 
-    private string BuildGetSchedulerStateScript()
+    private Task<PowerShellResult> RunNavAdminAsync(NavAdminScript script, string? value = null)
     {
-        return _installationType.Equals("LSUpdateService", StringComparison.OrdinalIgnoreCase)
-            ? BuildLSUpdateServiceGetScript()
-            : BuildStandardGetScript();
-    }
-
-    private string BuildSetSchedulerStateScript(bool enabled)
-    {
-        return _installationType.Equals("LSUpdateService", StringComparison.OrdinalIgnoreCase)
-            ? BuildLSUpdateServiceSetScript(enabled)
-            : BuildStandardSetScript(enabled);
-    }
-
-    private string BuildStandardGetScript()
-    {
-        var adminToolPath = GetStandardAdminToolPath();
-        
-        return $@"
-$ErrorActionPreference = 'Stop'
-Import-Module '{adminToolPath}' -ErrorAction Stop
-$config = Get-NAVServerConfiguration -ServerInstance '{_instanceName}' -KeyName 'EnableTaskScheduler'
-$config.Value
-";
-    }
-
-    private string BuildStandardSetScript(bool enabled)
-    {
-        var adminToolPath = GetStandardAdminToolPath();
-        var value = enabled.ToString().ToLower();
-        
-        return $@"
-$ErrorActionPreference = 'Stop'
-Import-Module '{adminToolPath}' -ErrorAction Stop
-Set-NAVServerConfiguration -ServerInstance '{_instanceName}' -KeyName 'EnableTaskScheduler' -KeyValue '{value}' -ApplyTo All -Force
-Write-Output 'SUCCESS'
-";
-    }
-
-    private string BuildLSUpdateServiceGetScript()
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine("$ErrorActionPreference = 'Stop'");
-        
-        // Load GoCurrent module if path specified
-        if (!string.IsNullOrEmpty(_options.BCInstance.Installation.GocModulePath))
+        var adminToolPath = NavAdminScripts.ResolveAdminToolPath(_options.BCInstance.Installation, out var detected);
+        if (detected != null && !NavAdminScripts.IsLSUpdateService(_options.BCInstance.Installation))
         {
-            sb.AppendLine($"Import-Module '{_options.BCInstance.Installation.GocModulePath}' -ErrorAction Stop");
-        }
-        
-        sb.AppendLine($@"
-$BcServer = Get-GocInstalledPackage -Id 'bc-server' -InstanceName '{_instanceName}'
-if (!$BcServer) {{
-    throw 'Specified instance ({_instanceName}) does not exist or is not a Business Central instance.'
-}}
-
-# Import PowerShell Modules based on version
-if ([version]$BcServer.Version -lt [version]'24.0.0.0') {{
-    Import-Module (Join-Path $BcServer.Info.ServerDir 'Microsoft.Dynamics.Nav.Management.dll') -Global
-}} else {{
-    $managementFolder = Join-Path -Path $BcServer.Info.ServerDir -ChildPath 'Management'
-    Import-Module (Join-Path -Path $managementFolder -ChildPath 'Microsoft.Dynamics.Nav.Management.dll') -NoClobber -Global
-}}
-
-$config = Get-NAVServerConfiguration -ServerInstance '{_instanceName}' -KeyName 'EnableTaskScheduler'
-$config.Value
-");
-        return sb.ToString();
-    }
-
-    private string BuildLSUpdateServiceSetScript(bool enabled)
-    {
-        var value = enabled.ToString().ToLower();
-        var sb = new StringBuilder();
-        sb.AppendLine("$ErrorActionPreference = 'Stop'");
-        
-        // Load GoCurrent module if path specified
-        if (!string.IsNullOrEmpty(_options.BCInstance.Installation.GocModulePath))
-        {
-            sb.AppendLine($"Import-Module '{_options.BCInstance.Installation.GocModulePath}' -ErrorAction Stop");
-        }
-        
-        sb.AppendLine($@"
-$BcServer = Get-GocInstalledPackage -Id 'bc-server' -InstanceName '{_instanceName}'
-if (!$BcServer) {{
-    throw 'Specified instance ({_instanceName}) does not exist or is not a Business Central instance.'
-}}
-
-# Import PowerShell Modules based on version
-if ([version]$BcServer.Version -lt [version]'24.0.0.0') {{
-    Import-Module (Join-Path $BcServer.Info.ServerDir 'Microsoft.Dynamics.Nav.Management.dll') -Global
-}} else {{
-    $managementFolder = Join-Path -Path $BcServer.Info.ServerDir -ChildPath 'Management'
-    Import-Module (Join-Path -Path $managementFolder -ChildPath 'Microsoft.Dynamics.Nav.Management.dll') -NoClobber -Global
-}}
-
-Set-NAVServerConfiguration -ServerInstance '{_instanceName}' -KeyName 'EnableTaskScheduler' -KeyValue '{value}' -ApplyTo All -Force
-Write-Output 'SUCCESS'
-");
-        return sb.ToString();
-    }
-
-    private string GetStandardAdminToolPath()
-    {
-        // If explicit path provided, use it
-        if (!string.IsNullOrEmpty(_options.BCInstance.Installation.AdminToolPath))
-        {
-            return _options.BCInstance.Installation.AdminToolPath;
+            _logger.LogDebug("Auto-detected BC version: {Version}", detected);
         }
 
-        // If version specified, use it
-        if (!string.IsNullOrEmpty(_options.BCInstance.Installation.Version))
-        {
-            return $@"C:\Program Files\Microsoft Dynamics 365 Business Central\{_options.BCInstance.Installation.Version}\Service\NavAdminTool.ps1";
-        }
-
-        // Try to auto-detect - find newest version
-        var bcPath = @"C:\Program Files\Microsoft Dynamics 365 Business Central";
-        if (Directory.Exists(bcPath))
-        {
-            var versions = Directory.GetDirectories(bcPath)
-                .Select(d => new DirectoryInfo(d).Name)
-                .Where(n => int.TryParse(n, out _))
-                .OrderByDescending(n => int.Parse(n))
-                .ToList();
-
-            if (versions.Any())
-            {
-                var latestVersion = versions.First();
-                _logger.LogInformation("Auto-detected BC version: {Version}", latestVersion);
-                return $@"C:\Program Files\Microsoft Dynamics 365 Business Central\{latestVersion}\Service\NavAdminTool.ps1";
-            }
-        }
-
-        // Fallback to latest known version (no wildcard - causes Import-Module to fail)
-        _logger.LogWarning("Could not auto-detect BC version, using fallback version 240");
-        return @"C:\Program Files\Microsoft Dynamics 365 Business Central\240\Service\NavAdminTool.ps1";
+        return _powerShell.RunAsync(
+            script.Text,
+            NavAdminScripts.Parameters(_options.BCInstance.Installation, _instanceName, adminToolPath, value),
+            PowerShellTimeout);
     }
 
-    private async Task<string> RunPowerShellAsync(string script)
+    private static string Describe(PowerShellResult result) => result switch
     {
-        // Write script to temp file to avoid escaping issues
-        var scriptFile = Path.GetTempFileName() + ".ps1";
-        await File.WriteAllTextAsync(scriptFile, script);
-        
-        try
-        {
-            using var process = new Process
-            {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = "powershell.exe",
-                    Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{scriptFile}\"",
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true
-                }
-            };
+        { TimedOut: true } => "timed out",
+        { AccessDenied: true } => "access denied: the service account needs local admin rights for NAV management cmdlets",
+        _ => $"exit code {result.ExitCode}: {FirstLine(result.StdErr)}"
+    };
 
-            process.Start();
-            
-            var output = await process.StandardOutput.ReadToEndAsync();
-            var error = await process.StandardError.ReadToEndAsync();
-            
-            await process.WaitForExitAsync();
-
-            if (!string.IsNullOrEmpty(error))
-            {
-                _logger.LogWarning("PowerShell stderr: {Error}", error);
-            }
-
-            return output;
-        }
-        finally
-        {
-            // Clean up temp file
-            try { File.Delete(scriptFile); } catch { }
-        }
-    }
+    private static string FirstLine(string text) =>
+        text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
 }

@@ -14,7 +14,7 @@ acceptance criteria, how to verify, and decisions that need the owner. A step fi
 | 04 | [Per-node session counts](04-per-node-sessions.md) | In review | `feature/per-node-sessions` |
 | 05 | [Scheduler control that actually works](05-scheduler-control.md) | Todo (A: planned restart) | |
 | 06 | [Secure the control endpoints](06-endpoint-security.md) | Todo (API key) | |
-| 07 | [One robust PowerShell runner](07-powershell-runner.md) | Todo | |
+| 07 | [One robust PowerShell runner](07-powershell-runner.md) | In review | `feature/powershell-runner` |
 | 08 | [Version detection + ServiceName](08-version-servicename.md) | Todo | |
 | 09 | [Probe timeouts](09-probe-timeouts.md) | Todo | |
 | 10 | [Status page + small fixes](10-small-fixes.md) | Todo | |
@@ -22,6 +22,9 @@ acceptance criteria, how to verify, and decisions that need the owner. A step fi
 | 12 | [MCP server](12-mcp-server.md) | Todo | |
 
 Statuses: Todo, Todo - needs decision, In progress, In review, Done.
+
+**Order (changed 2026-12-05):** 07 -> 06 -> 05, then 08 onwards. Step 05 restarts BC services, so it needs the
+PowerShell runner with timeouts (07) and authenticated control endpoints (06) first.
 
 ## How we work (per step)
 

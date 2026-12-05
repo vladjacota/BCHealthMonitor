@@ -105,6 +105,7 @@ try
 
     // Register services
     builder.Services.AddSingleton<ICacheService, CacheService>();
+    builder.Services.AddSingleton<IPowerShellRunner, PowerShellRunner>();
     builder.Services.AddSingleton<SystemMetricsService>();
     builder.Services.AddSingleton<ISystemMetricsService>(sp => sp.GetRequiredService<SystemMetricsService>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<SystemMetricsService>());

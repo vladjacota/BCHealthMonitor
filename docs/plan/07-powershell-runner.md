@@ -1,6 +1,6 @@
 # 07 - One robust PowerShell runner
 
-**Status:** Todo
+**Status:** In review (branch `feature/powershell-runner`)
 
 ## Problem
 `RunPowerShellAsync` is duplicated in `BCAvailabilityService` and `SchedulerControlService`.
@@ -17,3 +17,17 @@
 
 ## Acceptance criteria
 - A script that writes >64 KB to stderr finishes; a hanging script is killed at the timeout.
+
+## Result (2026-12-05)
+- `PowerShellRunner` (`IPowerShellRunner`, singleton): script via a unique temp file (UTF-8 BOM, always deleted;
+  the old code leaked an empty `.tmp` per call), stdout/stderr read concurrently, timeout kills the process tree,
+  caller cancellation propagates, result = exit code + stdout + stderr + `TimedOut` + `AccessDenied`.
+- Parameters travel as environment variables `BCHM_<name>`; scripts read `$env:BCHM_Instance` etc. Config values
+  never appear in script text (tested with a hostile instance name).
+- `NavAdminScripts`: the scheduler get/set and service discovery scripts for Standard and LS Update Service
+  installs, plus admin-tool path resolution, shared by `SchedulerControlService` and `BCAvailabilityService`.
+  Success is the exit code, no more "SUCCESS" string matching.
+- 15 new tests (63 total) run real `powershell.exe`: deadlock (>64 KB stderr), timeout kill, injection, cancel.
+- Live (NMD-DEV-TST, non-admin): one clear warning "access denied: the service account needs local admin rights".
+- Not verified live: the admin path (needs an elevated run). Service discovery now reads
+  `Get-NAVServerInstance ... .ServerInstance` (the old `.Name` property does not exist, so discovery always fell back).
