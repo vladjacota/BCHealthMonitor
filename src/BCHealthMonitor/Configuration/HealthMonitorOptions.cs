@@ -86,6 +86,18 @@ public class BCInstanceOptions
     
     public string SqlConnectionString { get; set; } = "";
     public List<string> TenantDatabases { get; set; } = new();
+
+    /// <summary>
+    /// Multitenant only: the application database, which holds [Server Instance]. Substituted for {database} in
+    /// SqlConnectionString. When empty in a multitenant setup, sessions are filtered by instance name + computer
+    /// only (orphaned rows of crashed instances with the same name are then still counted).
+    /// </summary>
+    public string ApplicationDatabase { get; set; } = "";
+
+    /// <summary>
+    /// Value of [Server Computer Name] for this node's sessions. Default: this machine's name.
+    /// </summary>
+    public string ServerComputerName { get; set; } = "";
     public ThresholdOptions Thresholds { get; set; } = new();
     public SchedulerControlOptions SchedulerControl { get; set; } = new();
     public BCInstallationOptions Installation { get; set; } = new();
