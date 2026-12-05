@@ -9,7 +9,7 @@ assignees: ''
 ## Environment
 
 - **Windows Version**: [e.g., Windows Server 2022]
-- **.NET Version**: [e.g., .NET 8.0]
+- **.NET Version**: [e.g., .NET 10.0]
 - **BC Version**: [e.g., BC 24.0]
 - **BC Health Monitor Version**: [e.g., 1.0.0]
 
