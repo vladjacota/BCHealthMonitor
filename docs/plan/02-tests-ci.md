@@ -1,6 +1,6 @@
 # 02 - Tests, CI, CLAUDE.md
 
-**Status:** In review (branch `feature/tests-ci`)
+**Status:** Done (PR #2)
 
 ## Goal
 A safety net before touching behaviour: every later step is checked by tests on every push.
