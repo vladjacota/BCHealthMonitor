@@ -61,6 +61,7 @@ public static class SchedulerEndpoints
                 message = "Failed to enable scheduler"
             }, statusCode: 500);
         })
+        .AddEndpointFilter<ApiKeyFilter>()
         .WithName("EnableScheduler")
         .WithSummary("Enable task scheduler (with optional duration)")
         .Produces(200)
@@ -108,6 +109,7 @@ public static class SchedulerEndpoints
                 message = "Failed to disable scheduler"
             }, statusCode: 500);
         })
+        .AddEndpointFilter<ApiKeyFilter>()
         .WithName("DisableScheduler")
         .WithSummary("Disable task scheduler (with optional duration)")
         .Produces(200)
@@ -127,6 +129,7 @@ public static class SchedulerEndpoints
                 state
             });
         })
+        .AddEndpointFilter<ApiKeyFilter>()
         .WithName("ClearSchedulerOverride")
         .WithSummary("Clear manual override and return to automatic business hours control")
         .Produces(200);

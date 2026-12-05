@@ -86,7 +86,18 @@ try
     // Configure Kestrel
     builder.WebHost.ConfigureKestrel(options =>
     {
-        options.Listen(IPAddress.Any, serverOptions.Port);
+        switch (serverOptions.BindAddress.Trim().ToLowerInvariant())
+        {
+            case "" or "*" or "any":
+                options.Listen(IPAddress.Any, serverOptions.Port);
+                break;
+            case "localhost":
+                options.ListenLocalhost(serverOptions.Port);
+                break;
+            default:
+                options.Listen(IPAddress.Parse(serverOptions.BindAddress.Trim()), serverOptions.Port);
+                break;
+        }
     });
 
     // Add services
@@ -127,6 +138,10 @@ try
     Log.Information("Health Check Strategy: {Strategy}", options.BCInstance.Strategy);
     Log.Information("Startup delay: {Delay}s", options.Server.StartupDelaySeconds);
     Log.Information("Cache duration: {Cache}s", options.Server.CacheDurationSeconds);
+    if (string.IsNullOrEmpty(options.Server.ApiKey))
+    {
+        Log.Warning("Server:ApiKey is not set: scheduler control endpoints (POST/DELETE /scheduler/...) are disabled");
+    }
 
     // Schedule startup completion after delay
     var startupState = app.Services.GetRequiredService<IStartupStateService>();
@@ -148,7 +163,7 @@ try
 
     await app.RunAsync();
 }
-catch (Exception ex)
+catch (Exception ex) when (ex is not HostAbortedException) // HostAbortedException: test host / EF tooling stop
 {
     Log.Fatal(ex, "Application terminated unexpectedly");
     return 1;

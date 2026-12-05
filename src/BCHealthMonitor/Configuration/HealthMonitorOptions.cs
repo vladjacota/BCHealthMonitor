@@ -49,6 +49,17 @@ public class ServerOptions
     public int Port { get; set; } = 5080;
     public int CacheDurationSeconds { get; set; } = 5;
     public int StartupDelaySeconds { get; set; } = 20;
+
+    /// <summary>
+    /// Address Kestrel listens on: "*" (default, all addresses), "localhost", or an IP address.
+    /// </summary>
+    public string BindAddress { get; set; } = "*";
+
+    /// <summary>
+    /// Key required in the X-Api-Key header for state-changing endpoints (POST/DELETE /scheduler/...).
+    /// Empty = those endpoints are disabled. Read-only endpoints never need it.
+    /// </summary>
+    public string ApiKey { get; set; } = "";
 }
 
 public class BCInstanceOptions
