@@ -24,6 +24,32 @@
 - Never restart from a web request; only from the background reconcile loop. Log every restart decision.
 - Live tests that restart a BC service need the owner's explicit OK each time (see `CLAUDE.md`).
 
+## Safety rules (agreed 2026-12-05, the code is held to these)
+1. **Order:** needs step 07 (runner with timeouts) and step 06 (API key) merged first.
+2. **Upgrade safety:** new opt-in `SchedulerControl.AllowRestart` (default `false`); `SchedulerControl.Enabled`
+   default becomes `false`. Dropping the new exe on a server must never start restarting BC.
+3. **Timing:** users arrive when business hours start, so the "disable" restart happens in a window *before*
+   `BusinessHours.Start` (configurable lead, e.g. 30 min). Missed window: skip, log, show "pending" on `/status`;
+   never restart late into business hours.
+4. **Write + restart together:** drain -> wait until client sessions <= threshold -> write `EnableTaskScheduler` ->
+   restart -> wait until BC answers -> undrain. If the threshold is not reached before the window ends, abort
+   *without writing* (a written-but-unapplied value would take effect at the next random restart).
+5. **Configured vs effective:** model the state as configured / effective (pending restart) / unknown; never
+   default to `true`. Verify whether `Get-NAVServerConfiguration` returns the file or the running value; compare
+   `CustomSettings.config` write time with the NST process start time.
+6. **Permissions:** access denied is a terminal state (no retry storm; production logged 1,695 warnings), shown on
+   `/status`. Check which account `install.ps1` uses and that it may stop/start the NST.
+7. **Farms:** document that per-node windows must not overlap; refuse to restart while another node of the same
+   instance is not running (`[Server Instance]`, step 04).
+8. **Loop guards:** max restarts per day; persisted "restart in progress" record so a monitor restart mid-operation
+   cannot restart BC twice; if BC does not come back within a timeout, stop automatic control, report Unhealthy,
+   no retry.
+9. **Manual overrides (owner to confirm):** under option A, `POST /scheduler/enable|disable` cannot take effect
+   immediately. Either it records the desired state for the next window, or (with API key) it schedules an
+   immediate drained restart.
+10. **Tests:** pure reconciler with a fake controller and `FakeTimeProvider`: missed window, sessions never drain,
+    BC never returns, access denied, monitor restart mid-operation, override expiry, DST change in Europe/Bucharest.
+
 ## Scope (after decision)
 - Level-triggered reconcile loop with retry/backoff; unknown state is "unknown", not "true".
 - Persist overrides (small JSON file next to the exe) with expiry.
