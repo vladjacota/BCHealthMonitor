@@ -123,74 +123,26 @@ public class SessionDataService : ISessionDataService
 
         while (await reader.ReadAsync())
         {
-            // Client Type is int in standard BC/NAV schema
-            // The column type is 'int' and uses the ClientType enum values
-            var clientTypeValue = reader.GetValue(0);
+            var clientType = Convert.ToInt32(reader.GetValue(0));
             var count = reader.GetInt32(1);
 
-            // BC/NAV ClientType enum mapping:
-            // 0=Windows, 1=SharePoint, 2=Web, 3=SOAP, 4=OData, 5=ODataV4,
-            // 6=Background, 7=NAS, 8=Tablet, 9=Phone, 10=Desktop, 11=Management, 12=API
-            var isWebClient = clientTypeValue switch
+            if (!ClientTypeClassifier.IsKnown(clientType))
             {
-                0 => true,  // Windows (legacy NAV client)
-                2 => true,  // Web (browser-based)
-                8 => true,  // Tablet
-                9 => true,  // Phone
-                10 => true, // Desktop
-                "WebClient" => true,   // String fallback (custom BC versions)
-                "Windows" => true,
-                "Web" => true,
-                "Tablet" => true,
-                "Phone" => true,
-                "Desktop" => true,
-                _ => false
-            };
-
-            var isWebService = clientTypeValue switch
-            {
-                3 => true,  // SOAP
-                4 => true,  // OData
-                5 => true,  // ODataV4
-                12 => true, // API
-                "SOAP" => true,        // String fallback
-                "OData" => true,
-                "ODataV3" => true,
-                "ODataV4" => true,
-                "API" => true,
-                "WebService" => true,
-                _ => false
-            };
-
-            var isBackground = clientTypeValue switch
-            {
-                6 => true,  // Background
-                7 => true,  // NAS (NAV Application Server)
-                11 => true, // Management
-                "Background" => true,  // String fallback
-                "NAS" => true,
-                "Management" => true,
-                _ => false
-            };
-
-            if (isWebClient)
-            {
-                webClient += count;
+                _logger.LogWarning("Unknown client type {ClientType} in Active Session table, counting as client session",
+                    clientType);
             }
-            else if (isWebService)
+
+            switch (ClientTypeClassifier.Classify(clientType))
             {
-                webService += count;
-            }
-            else if (isBackground)
-            {
-                background += count;
-            }
-            else
-            {
-                // Unknown type - log it and count as web client for safety
-                _logger.LogWarning("Unknown client type in Active Session table: {ClientType} (Type: {TypeName}), counting as WebClient",
-                    clientTypeValue, clientTypeValue?.GetType().Name);
-                webClient += count;
+                case SessionCategory.WebService:
+                    webService += count;
+                    break;
+                case SessionCategory.Background:
+                    background += count;
+                    break;
+                default:
+                    webClient += count;
+                    break;
             }
         }
 

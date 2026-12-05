@@ -1,9 +1,6 @@
 # 03 - Fix Active Session "Client Type" mapping
 
-**Status:** In progress - blocked on live check (branch `feature/client-type-mapping`)
-
-> 2026-12-04: DEV-VLD and LSCentral28-2 both reject sessions with "Your program license has expired",
-> so the live confirmation needs an instance with a valid license first.
+**Status:** In review (branch `feature/client-type-mapping`) - web client (7) still to confirm live
 
 ## Problem
 `SessionDataService.QueryTenantDatabaseAsync` maps `[Client Type]` ordinals with a made-up enum
@@ -40,3 +37,11 @@ Client-session protection and the web-service threshold therefore react to the w
 ## Acceptance criteria
 - Tests cover all 14 ordinals plus an unknown value.
 - With one web client open on DEV-VLD, `/status` shows 1 client session (not background).
+
+## Result (2026-12-05)
+- Ordinals read from `Microsoft.Dynamics.Nav.Types.ClientType` in the BC 28 platform DLL; they match the table above.
+  The old code had mixed in `NavClientType`, a different enum with a different order.
+- Live on NMD-DEV-TST: one OData call -> Client Type 2 in `NMD_T_MASTER`; the monitor reports
+  `web_service: 1, web_client: 0` (before the fix it would have reported 1 web client).
+- Still open: open the web client on NMD-DEV-TST and confirm the session is 7 and is counted as `web_client`.
+- `ClientTypeClassifier` + 17 test cases; `docs/CLIENT_TYPE_ENUM.md` rewritten.
