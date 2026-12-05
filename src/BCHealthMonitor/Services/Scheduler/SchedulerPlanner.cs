@@ -35,6 +35,14 @@ public static class SchedulerPlanner
             return new(PlanKind.Nothing, desired, false, "Scheduler control is disabled in configuration");
         }
 
+        // An unknown time zone makes IsBusinessHours fall back to the machine's local time (and ignore Days), so
+        // the desired state itself can't be trusted: stop before deciding anything.
+        if (!options.BusinessHours.TimezoneIsValid)
+        {
+            return new(PlanKind.Blocked, desired, false,
+                $"BusinessHours:Timezone '{options.BusinessHours.Timezone}' is not a known time zone; automatic control stopped until it is fixed");
+        }
+
         if (NeedsChange(desired, observed) is not { } write)
         {
             return observed.Configured == null

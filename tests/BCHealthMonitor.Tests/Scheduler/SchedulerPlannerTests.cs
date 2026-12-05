@@ -188,10 +188,15 @@ public class SchedulerPlannerTests
         var options = Options();
         options.BusinessHours.Timezone = "Europe/Bucharestt";
 
-        var plan = SchedulerPlanner.PlanAutomatic(Local(7, 45), options, Empty, Obs(true, true));
+        // Regression (failed on the UTC CI runner only): the fallback to machine-local time made this look
+        // "in sync", so the guard was never reached. Check both an in-sync and an out-of-sync observation.
+        foreach (var obs in new[] { Obs(true, true), Obs(false, false) })
+        {
+            var plan = SchedulerPlanner.PlanAutomatic(Local(7, 45), options, Empty, obs);
 
-        Assert.Equal(PlanKind.Blocked, plan.Kind);
-        Assert.Contains("time zone", plan.Reason);
+            Assert.Equal(PlanKind.Blocked, plan.Kind);
+            Assert.Contains("time zone", plan.Reason);
+        }
     }
 
     [Fact]
