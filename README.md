@@ -88,7 +88,9 @@ Edit `appsettings.json`:
   "Server": {
     "Port": 5080,
     "CacheDurationSeconds": 5,
-    "StartupDelaySeconds": 20
+    "StartupDelaySeconds": 20,
+    "BindAddress": "*",
+    "ApiKey": ""
   },
   "BCInstance": {
     "Name": "BC",
@@ -215,6 +217,9 @@ BC on-premise has **no native `/health` endpoint**. The service supports multipl
 - **ServerComputerName**: the computer name BC records for this node's sessions. Default: this machine's name
 - **Warning threshold**: When ClientSessions exceed this value, `/health/webservices` returns 503 to protect POS capacity
 - **Business Hours**: Scheduler is automatically disabled during these hours
+- **BindAddress**: `*` (all addresses, default), `localhost`, or one IP address
+- **ApiKey**: required in the `X-Api-Key` header for the scheduler control endpoints; empty disables them.
+  Treat it as a secret: `install.ps1` limits the settings file to administrators and the service account
 - **StartupDelaySeconds**: Wait time before health checks become active (allows BC to start)
 
 ## Session Data Sources
@@ -283,6 +288,15 @@ GET http://localhost:5080/health/details
 ```
 
 ### Scheduler Control
+
+Changing endpoints (`POST`, `DELETE`) need the `X-Api-Key` header with the value of `Server:ApiKey`.
+If no key is configured they return 403 (disabled); a missing or wrong key returns 401. `GET` needs no key.
+`install.ps1` generates a key on first install. After `upgrade.ps1` from 1.1.0, set `Server:ApiKey` yourself
+in `appsettings.json` to re-enable the control endpoints.
+
+```cmd
+curl -X POST -H "X-Api-Key: <key>" "http://localhost:5080/scheduler/disable?duration=30m"
+```
 
 ```bash
 # Get current state
