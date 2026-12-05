@@ -1,6 +1,6 @@
 # 05 - Scheduler control that actually works
 
-**Status:** Todo - needs decision
+**Status:** Todo (decided 2026-12-05: option A, planned restart)
 
 ## Problem
 - `EnableTaskScheduler` is **not dynamically updatable** (Microsoft docs): `Set-NAVServerConfiguration` changes the
@@ -15,6 +15,14 @@
 - **A. Planned restart:** set the value and restart the NST in a quiet window (needs drain + LB awareness).
 - **B. Job-queue hold:** leave the setting alone; put Job Queue Entries on hold / ready via BC API or SQL.
 - **C. Monitoring only:** report scheduler state, stop trying to change it.
+
+**Decision (owner, 2026-12-05): A - planned restart.** Design notes for the implementer:
+- Change `EnableTaskScheduler` with `Set-NAVServerConfiguration`, then restart the NST only inside a configured
+  restart window, and only when client sessions are at or below a threshold (default 0).
+- Before restarting, make the node report unhealthy to the load balancer (drain), wait a configurable time, then
+  restart; report healthy again only after BC answers.
+- Never restart from a web request; only from the background reconcile loop. Log every restart decision.
+- Live tests that restart a BC service need the owner's explicit OK each time (see `CLAUDE.md`).
 
 ## Scope (after decision)
 - Level-triggered reconcile loop with retry/backoff; unknown state is "unknown", not "true".
