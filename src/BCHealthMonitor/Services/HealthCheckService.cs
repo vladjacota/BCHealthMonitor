@@ -36,7 +36,7 @@ public class HealthCheckService : IHealthCheckService
     private static readonly Gauge SessionsWebClientGauge = Metrics.CreateGauge("bc_health_sessions_webclient", "Web client sessions");
     private static readonly Gauge SessionsWebServiceGauge = Metrics.CreateGauge("bc_health_sessions_webservice", "Web service sessions");
     private static readonly Gauge SessionsBackgroundGauge = Metrics.CreateGauge("bc_health_sessions_background", "Background sessions");
-    private static readonly Gauge SchedulerEnabledGauge = Metrics.CreateGauge("bc_health_scheduler_enabled", "Task scheduler enabled (1=yes, 0=no)");
+    private static readonly Gauge SchedulerEnabledGauge = Metrics.CreateGauge("bc_health_scheduler_enabled", "Task scheduler enabled (1=yes, 0=no, -1=unknown)");
     private static readonly Gauge HealthStatusGauge = Metrics.CreateGauge("bc_health_status", "Overall health status (1=healthy, 0=unhealthy)", "endpoint");
 
     public HealthCheckService(
@@ -555,7 +555,7 @@ public class HealthCheckService : IHealthCheckService
         
         var isHealthy = result.Status == Models.HealthStatus.Healthy || result.Status == Models.HealthStatus.Degraded;
         HealthStatusGauge.WithLabels(metricLabel).Set(isHealthy ? 1 : 0);
-        SchedulerEnabledGauge.Set(_schedulerService.IsSchedulerEnabled ? 1 : 0);
+        SchedulerEnabledGauge.Set(_schedulerService.IsSchedulerEnabled switch { true => 1, false => 0, null => -1 });
 
         return result;
     }

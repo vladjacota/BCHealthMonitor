@@ -187,8 +187,46 @@ public class SessionThresholdOptions
 
 public class SchedulerControlOptions
 {
-    public bool Enabled { get; set; } = true;
+    /// <summary>
+    /// Turns business-hours scheduler control on. Default false (since 1.2.0): an upgraded or new install never
+    /// starts changing BC on its own.
+    /// </summary>
+    public bool Enabled { get; set; } = false;
+
+    /// <summary>
+    /// EnableTaskScheduler only takes effect after a BC service restart. The monitor restarts the BC service only
+    /// when this is true (automatic and confirmed manual changes). Default false.
+    /// </summary>
+    public bool AllowRestart { get; set; } = false;
+
     public BusinessHoursOptions BusinessHours { get; set; } = new();
+
+    /// <summary>The scheduler is switched off this many minutes before business hours start (users arrive at Start).</summary>
+    public int DisableLeadMinutes { get; set; } = 30;
+
+    /// <summary>Automatic restarts only happen when client sessions are at or below this number (after draining).</summary>
+    public int MaxClientSessionsForRestart { get; set; } = 0;
+
+    /// <summary>Seconds the node reports "Draining" (503) to the load balancer before the restart.</summary>
+    public int DrainSeconds { get; set; } = 30;
+
+    /// <summary>How long to wait for BC to answer again after the restart before halting automatic control.</summary>
+    public int RestartTimeoutSeconds { get; set; } = 600;
+
+    /// <summary>At most this many BC restarts by the monitor in any 24 hours.</summary>
+    public int MaxRestartsPerDay { get; set; } = 4;
+
+    /// <summary>
+    /// Farm safety: refuse to restart unless at least this many other nodes of the same instance are registered as
+    /// running in [Server Instance]. 0 = no check (single node). Restart windows of nodes must not overlap.
+    /// </summary>
+    public int RequiredOtherRunningNodes { get; set; } = 0;
+
+    /// <summary>How long a manual change confirmation token stays valid.</summary>
+    public int ConfirmationMinutes { get; set; } = 5;
+
+    /// <summary>Where overrides, the restart log and halt state are kept. Default: scheduler-state.json next to the exe.</summary>
+    public string StateFile { get; set; } = "";
 }
 
 public class BusinessHoursOptions

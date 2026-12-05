@@ -60,3 +60,21 @@
 ## Acceptance criteria
 - Tests for the reconcile logic using a fake controller (no PowerShell).
 - Live check on DEV-VLD only with owner approval.
+
+## Result (2026-12-05, branch `feature/scheduler-restart`)
+- `Services/Scheduler/`: `SchedulerPlanner` (pure rules), `RestartExecutor` (drain -> sessions -> write -> restart
+  -> wait -> undrain, one at a time, halts on any failure), `SchedulerStateStore` (override, restart log, in-progress
+  record, halt; JSON with atomic replace; unreadable file starts halted), `BcServiceControl` (real BC),
+  `NstConfigLocator` (ImagePath -> settings file, no admin needed), `DrainState`.
+- Reading the setting no longer uses PowerShell (no more access-denied warning storm); effective value = configured
+  value when the service started after the file was written, else "not verified".
+- Manual change: 428 + token (with client session count) -> confirm -> 202, restart now. 200 when no restart is
+  needed, 409 when refused.
+- Defaults: `Enabled=false`, `AllowRestart=false`; version 1.2.0. `bc_health_scheduler_enabled` = -1 when unknown.
+- Tests: 64 new (146 total). Planner: lead window, missed window, sessions, limits, halt, farm, DST (Mar 2027),
+  override expiry. Executor: abort without write, access denied, BC never returns, restart fails, concurrency,
+  monitor restart mid-operation, state persistence. Service: confirm flow, token single-use/expiry/mismatch.
+  Endpoints: status code mapping, 503 Draining.
+- Live (NMD-DEV-TST, AllowRestart=false, non-admin): state read from `CustomSettings.config`; disable refused
+  with the AllowRestart reason; enable (already on) recorded as override only.
+- **Not verified live: an actual restart.** Needs an elevated run against a test instance, with the owner's OK.

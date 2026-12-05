@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace BCHealthMonitor.Tests;
 
+[Collection(WebHostCollection.Name)]
 public class ControlEndpointSecurityTests
 {
     private const string Key = "test-key-0123456789abcdef";
@@ -16,10 +17,13 @@ public class ControlEndpointSecurityTests
     private sealed class FakeScheduler : ISchedulerControlService
     {
         public int Changes;
-        public bool IsSchedulerEnabled => false;
+        public bool? IsSchedulerEnabled => false;
         public Task<SchedulerState> GetStateAsync() => Task.FromResult(new SchedulerState { Reason = "fake" });
-        public Task<bool> EnableAsync(TimeSpan? duration = null) { Changes++; return Task.FromResult(true); }
-        public Task<bool> DisableAsync(TimeSpan? duration = null) { Changes++; return Task.FromResult(true); }
+        public Task<SchedulerChangeResult> RequestChangeAsync(bool enable, TimeSpan? duration, string? confirmToken)
+        {
+            Changes++;
+            return Task.FromResult(new SchedulerChangeResult(SchedulerChangeOutcome.Applied, "fake"));
+        }
         public Task ClearOverrideAsync() { Changes++; return Task.CompletedTask; }
     }
 

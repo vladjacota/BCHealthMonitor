@@ -20,101 +20,21 @@ public static class SchedulerEndpoints
         .WithSummary("Get current scheduler state")
         .Produces<SchedulerState>(200);
 
-        // POST /scheduler/enable - Enable scheduler
-        group.MapPost("/enable", async (
-            ISchedulerControlService schedulerService,
-            string? duration) =>
-        {
-            TimeSpan? durationTimeSpan = null;
-            
-            if (!string.IsNullOrEmpty(duration))
-            {
-                durationTimeSpan = ParseDuration(duration);
-                if (durationTimeSpan == null)
-                {
-                    return Results.BadRequest(new 
-                    { 
-                        error = "Invalid duration format",
-                        hint = "Use formats like: 30m, 1h, 2h30m, 1d"
-                    });
-                }
-            }
+        // POST /scheduler/enable|disable - manual change. EnableTaskScheduler only applies after a BC restart:
+        // without ?confirm the answer is 428 with a token; repeating with ?confirm=<token> restarts BC now.
+        group.MapPost("/enable", (ISchedulerControlService scheduler, string? duration, string? confirm) =>
+                ChangeAsync(scheduler, true, duration, confirm))
+            .AddEndpointFilter<ApiKeyFilter>()
+            .WithName("EnableScheduler")
+            .WithSummary("Turn the task scheduler on (with optional duration); needs a confirmed BC restart")
+            .Produces(200).Produces(202).Produces(400).Produces(409).Produces(428);
 
-            var success = await schedulerService.EnableAsync(durationTimeSpan);
-            
-            if (success)
-            {
-                var state = await schedulerService.GetStateAsync();
-                return Results.Json(new
-                {
-                    success = true,
-                    message = durationTimeSpan.HasValue 
-                        ? $"Scheduler enabled for {duration}" 
-                        : "Scheduler enabled (permanent override)",
-                    state
-                });
-            }
-
-            return Results.Json(new
-            {
-                success = false,
-                message = "Failed to enable scheduler"
-            }, statusCode: 500);
-        })
-        .AddEndpointFilter<ApiKeyFilter>()
-        .WithName("EnableScheduler")
-        .WithSummary("Enable task scheduler (with optional duration)")
-        .Produces(200)
-        .Produces(400)
-        .Produces(500);
-
-        // POST /scheduler/disable - Disable scheduler
-        group.MapPost("/disable", async (
-            ISchedulerControlService schedulerService,
-            string? duration) =>
-        {
-            TimeSpan? durationTimeSpan = null;
-            
-            if (!string.IsNullOrEmpty(duration))
-            {
-                durationTimeSpan = ParseDuration(duration);
-                if (durationTimeSpan == null)
-                {
-                    return Results.BadRequest(new 
-                    { 
-                        error = "Invalid duration format",
-                        hint = "Use formats like: 30m, 1h, 2h30m, 1d"
-                    });
-                }
-            }
-
-            var success = await schedulerService.DisableAsync(durationTimeSpan);
-            
-            if (success)
-            {
-                var state = await schedulerService.GetStateAsync();
-                return Results.Json(new
-                {
-                    success = true,
-                    message = durationTimeSpan.HasValue 
-                        ? $"Scheduler disabled for {duration}" 
-                        : "Scheduler disabled (permanent override)",
-                    state
-                });
-            }
-
-            return Results.Json(new
-            {
-                success = false,
-                message = "Failed to disable scheduler"
-            }, statusCode: 500);
-        })
-        .AddEndpointFilter<ApiKeyFilter>()
-        .WithName("DisableScheduler")
-        .WithSummary("Disable task scheduler (with optional duration)")
-        .Produces(200)
-        .Produces(400)
-        .Produces(500);
+        group.MapPost("/disable", (ISchedulerControlService scheduler, string? duration, string? confirm) =>
+                ChangeAsync(scheduler, false, duration, confirm))
+            .AddEndpointFilter<ApiKeyFilter>()
+            .WithName("DisableScheduler")
+            .WithSummary("Turn the task scheduler off (with optional duration); needs a confirmed BC restart")
+            .Produces(200).Produces(202).Produces(400).Produces(409).Produces(428);
 
         // DELETE /scheduler/override - Clear override, return to business hours logic
         group.MapDelete("/override", async (ISchedulerControlService schedulerService) =>
@@ -125,7 +45,7 @@ public static class SchedulerEndpoints
             return Results.Json(new
             {
                 success = true,
-                message = "Override cleared, returning to business hours logic",
+                message = "Override and halt cleared, returning to business hours logic",
                 state
             });
         })
@@ -133,6 +53,37 @@ public static class SchedulerEndpoints
         .WithName("ClearSchedulerOverride")
         .WithSummary("Clear manual override and return to automatic business hours control")
         .Produces(200);
+    }
+
+    private static async Task<IResult> ChangeAsync(ISchedulerControlService scheduler, bool enable, string? duration, string? confirm)
+    {
+        TimeSpan? span = null;
+        if (!string.IsNullOrEmpty(duration))
+        {
+            span = ParseDuration(duration);
+            if (span == null)
+            {
+                return Results.BadRequest(new { error = "Invalid duration format", hint = "Use formats like: 30m, 1h, 2h30m, 1d" });
+            }
+        }
+
+        var result = await scheduler.RequestChangeAsync(enable, span, confirm);
+        var body = new
+        {
+            outcome = result.Outcome.ToString(),
+            message = result.Message,
+            confirm_token = result.ConfirmToken,
+            confirm_expires = result.ConfirmExpires,
+            client_sessions = result.ClientSessions
+        };
+
+        return result.Outcome switch
+        {
+            SchedulerChangeOutcome.Applied => Results.Json(body, statusCode: StatusCodes.Status200OK),
+            SchedulerChangeOutcome.ConfirmationRequired => Results.Json(body, statusCode: StatusCodes.Status428PreconditionRequired),
+            SchedulerChangeOutcome.Started => Results.Json(body, statusCode: StatusCodes.Status202Accepted),
+            _ => Results.Json(body, statusCode: StatusCodes.Status409Conflict)
+        };
     }
 
     private static TimeSpan? ParseDuration(string duration)

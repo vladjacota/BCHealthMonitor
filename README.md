@@ -127,13 +127,22 @@ Edit `appsettings.json`:
       "GocModulePath": ""
     },
     "SchedulerControl": {
-      "Enabled": true,
+      "Enabled": false,
+      "AllowRestart": false,
       "BusinessHours": {
         "Start": "08:00",
         "End": "20:00",
         "Days": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
         "Timezone": "Europe/Bucharest"
-      }
+      },
+      "DisableLeadMinutes": 30,
+      "MaxClientSessionsForRestart": 0,
+      "DrainSeconds": 30,
+      "RestartTimeoutSeconds": 600,
+      "MaxRestartsPerDay": 4,
+      "RequiredOtherRunningNodes": 0,
+      "ConfirmationMinutes": 5,
+      "StateFile": ""
     }
   },
   "Logging": {
@@ -216,7 +225,7 @@ BC on-premise has **no native `/health` endpoint**. The service supports multipl
   instances. With it, leftover session rows of crashed or deleted instances are ignored. Leave empty for single tenant
 - **ServerComputerName**: the computer name BC records for this node's sessions. Default: this machine's name
 - **Warning threshold**: When ClientSessions exceed this value, `/health/webservices` returns 503 to protect POS capacity
-- **Business Hours**: Scheduler is automatically disabled during these hours
+- **Business Hours**: Scheduler is off during these hours (see [How scheduler control works](#how-scheduler-control-works))
 - **BindAddress**: `*` (all addresses, default), `localhost`, or one IP address
 - **ApiKey**: required in the `X-Api-Key` header for the scheduler control endpoints; empty disables them.
   Treat it as a secret: `install.ps1` limits the settings file to administrators and the service account
@@ -299,24 +308,53 @@ curl -X POST -H "X-Api-Key: <key>" "http://localhost:5080/scheduler/disable?dura
 ```
 
 ```bash
-# Get current state
+# Get current state (configured / effective / desired, restart pending, halt, restarts in 24 h)
 GET http://localhost:5080/scheduler
 
-# Enable scheduler (permanent)
+# Turn on / off, permanently or for a duration (needs a confirmed BC restart, see below)
 POST http://localhost:5080/scheduler/enable
-
-# Enable scheduler for 2 hours
 POST http://localhost:5080/scheduler/enable?duration=2h
-
-# Disable scheduler (permanent)
-POST http://localhost:5080/scheduler/disable
-
-# Disable scheduler for 30 minutes
 POST http://localhost:5080/scheduler/disable?duration=30m
 
-# Clear override, return to business hours logic
+# Clear the override AND a halt; automatic business-hours control resumes
 DELETE http://localhost:5080/scheduler/override
 ```
+
+`EnableTaskScheduler` only takes effect when the BC service restarts, so a manual change is two calls:
+
+1. `POST /scheduler/disable` -> **428** with `confirm_token`, the number of client sessions that will be disconnected,
+   and an expiry (`ConfirmationMinutes`, default 5). Nothing has changed yet.
+2. `POST /scheduler/disable?confirm=<token>` -> **202**: BC restarts now (drain, write, restart, wait until BC
+   answers). Follow progress with `GET /scheduler`.
+
+Other answers: **200** no restart needed (override recorded), **409** refused (reason in `message`: e.g.
+`AllowRestart` is false, halted, daily restart limit, farm check).
+
+### How scheduler control works
+
+The BC setting `EnableTaskScheduler` is not dynamically updatable: BC reads it at service start. The monitor
+therefore restarts the BC service to change it, and only when `SchedulerControl:AllowRestart` is `true`.
+
+- **Desired state:** off during business hours and `DisableLeadMinutes` before they start (users arrive at `Start`),
+  on otherwise. An active manual override wins.
+- **Automatic restarts** happen only outside business hours and only when this node has at most
+  `MaxClientSessionsForRestart` client sessions. A missed window (users still connected) is skipped and shown as
+  pending; BC is never restarted during business hours by the automatic loop.
+- **Every restart:** health endpoints answer 503 "Draining" (`DrainSeconds`), sessions are re-checked (automatic
+  only), `EnableTaskScheduler` is written, the service is restarted, the monitor waits until BC answers
+  (`RestartTimeoutSeconds`), then reports healthy again. If the session check fails, nothing is written.
+- **Guards:** at most `MaxRestartsPerDay` restarts in 24 h; one restart at a time; `RequiredOtherRunningNodes`
+  refuses to restart while other farm nodes are down (restart windows of farm nodes must not overlap). Any failure
+  (access denied, BC not coming back, monitor restarted mid-restart) **halts** automatic control until
+  `DELETE /scheduler/override`.
+- **State** (override, restart log, halt) is kept in `scheduler-state.json` next to the exe (`StateFile`).
+- The current value is read from the instance's `CustomSettings.config` (no PowerShell). Writing uses
+  `Set-NAVServerConfiguration`, and restarting uses the Windows service, so the monitor's service account needs
+  local admin rights for control (not for monitoring).
+
+**Upgrading from 1.1.0:** `Enabled` now defaults to `false` and `AllowRestart` to `false`. A server whose
+`appsettings.json` still says `"Enabled": true` keeps monitoring the schedule and logs "restart needed ... but
+AllowRestart is false" instead of changing anything, until you set `AllowRestart` to `true`.
 
 ### Duration Format
 
@@ -417,7 +455,7 @@ GET http://localhost:5080/status
 | `bc_health_sessions_webclient` | Web client sessions |
 | `bc_health_sessions_webservice` | Web service sessions |
 | `bc_health_sessions_background` | Background/Job Queue sessions |
-| `bc_health_scheduler_enabled` | Scheduler state (1=enabled) |
+| `bc_health_scheduler_enabled` | Scheduler state (1=enabled, 0=disabled, -1=unknown) |
 | `bc_health_status` | Health status by endpoint (1=healthy) |
 
 ## Load Balancer Configuration
@@ -475,11 +513,12 @@ server {
 
 ### Scheduler control not working
 
-1. Verify BC Admin rights for service account
-2. Check Installation.Type matches your BC installation ("Standard" or "LSUpdateService")
-3. For Standard: Verify NavAdminTool.ps1 exists at expected path
-4. For LSUpdateService: Verify GoCurrentServer module is available
-5. Check logs for PowerShell errors
+1. `GET /scheduler`: read `reason`, `halted`, `restartPending` and `settingDetail`
+2. `AllowRestart` must be `true` for any change; `Enabled` must be `true` for automatic control
+3. Halted: fix the cause shown, then `DELETE /scheduler/override` (with the API key)
+4. Verify local admin rights for the service account (writing the setting, restarting the service)
+5. Check Installation.Type matches your BC installation ("Standard" or "LSUpdateService")
+6. For Standard: Verify NavAdminTool.ps1 exists at expected path; for LSUpdateService: GoCurrentServer module
 
 ## Alerting Integration
 
