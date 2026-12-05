@@ -1,6 +1,6 @@
 # 05 - Scheduler control that actually works
 
-**Status:** Todo (decided 2026-12-05: option A, planned restart)
+**Status:** In progress (branch `feature/scheduler-restart`)
 
 ## Problem
 - `EnableTaskScheduler` is **not dynamically updatable** (Microsoft docs): `Set-NAVServerConfiguration` changes the
@@ -44,9 +44,11 @@
 8. **Loop guards:** max restarts per day; persisted "restart in progress" record so a monitor restart mid-operation
    cannot restart BC twice; if BC does not come back within a timeout, stop automatic control, report Unhealthy,
    no retry.
-9. **Manual overrides (owner to confirm):** under option A, `POST /scheduler/enable|disable` cannot take effect
-   immediately. Either it records the desired state for the next window, or (with API key) it schedules an
-   immediate drained restart.
+9. **Manual overrides (owner decision 2026-12-05): warn, confirm, restart immediately.** A `POST
+   /scheduler/enable|disable` (API key) does not change anything; it answers that a BC restart is needed, with the
+   current client session count and a short-lived confirmation token bound to that action. Repeating the request with
+   the token restarts immediately (no waiting for sessions): drain -> write -> restart -> wait until BC answers ->
+   undrain. The loop guards (rule 8) and the farm check (rule 7) still apply.
 10. **Tests:** pure reconciler with a fake controller and `FakeTimeProvider`: missed window, sessions never drain,
     BC never returns, access denied, monitor restart mid-operation, override expiry, DST change in Europe/Bucharest.
 
