@@ -1,6 +1,6 @@
 # 05 - Scheduler control that actually works
 
-**Status:** In progress (branch `feature/scheduler-restart`)
+**Status:** In review (PR #7, draft until one live restart test passes)
 
 ## Problem
 - `EnableTaskScheduler` is **not dynamically updatable** (Microsoft docs): `Set-NAVServerConfiguration` changes the

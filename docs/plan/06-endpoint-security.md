@@ -1,6 +1,6 @@
 # 06 - Secure the control endpoints
 
-**Status:** In review (branch `feature/endpoint-security`)
+**Status:** Done (PR #6)
 
 ## Problem
 `POST /scheduler/enable|disable` and `DELETE /scheduler/override` have no authentication. Kestrel listens on
