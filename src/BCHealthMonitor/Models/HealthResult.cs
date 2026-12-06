@@ -81,6 +81,10 @@ public class DetailedHealthResult : HealthResult
     [JsonPropertyName("version")]
     public string Version { get; set; } = "";
 
+    /// <summary>File version of the monitored instance's Microsoft.Dynamics.Nav.Server.exe; null if unknown.</summary>
+    [JsonPropertyName("bc_version")]
+    public string? BcVersion { get; set; }
+
     [JsonPropertyName("sessions")]
     public SessionDetails? Sessions { get; set; }
 

@@ -19,55 +19,33 @@ public sealed class BcServiceControl : IBcServiceControl
     private readonly IServiceScopeFactory _scopes;
     private readonly IBCAvailabilityService _availability;
     private readonly ILogger<BcServiceControl> _logger;
+    private readonly IBcInstanceInfo _instance;
 
     public BcServiceControl(IOptions<HealthMonitorOptions> options, IPowerShellRunner powerShell, IServiceScopeFactory scopes,
-        IBCAvailabilityService availability, ILogger<BcServiceControl> logger)
+        IBCAvailabilityService availability, IBcInstanceInfo instance, ILogger<BcServiceControl> logger)
     {
         _options = options.Value;
         _powerShell = powerShell;
         _scopes = scopes;
         _availability = availability;
+        _instance = instance;
         _logger = logger;
     }
 
-    private string ServiceName => NstConfigLocator.ServiceName(_options.BCInstance.Name, _options.BCInstance.ServiceName);
-
-    private NstImagePath? ReadImagePath()
-    {
-        using var key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServiceName}");
-        return key?.GetValue("ImagePath") is string imagePath ? NstConfigLocator.ParseImagePath(imagePath) : null;
-    }
-
-    /// <summary>
-    /// Standard installs: NavAdminTool.ps1 next to the instance's own server exe, so the admin tool version matches
-    /// the instance (1.1.0 used the newest installed version: "27.0 tool vs 28.0 instance" errors).
-    /// </summary>
-    private string ResolveAdminToolPath()
-    {
-        var install = _options.BCInstance.Installation;
-        if (string.IsNullOrEmpty(install.AdminToolPath) && !NavAdminScripts.IsLSUpdateService(install) &&
-            ReadImagePath() is { } image && Path.GetDirectoryName(image.ExePath) is { } dir)
-        {
-            var own = Path.Combine(dir, "NavAdminTool.ps1");
-            if (File.Exists(own))
-            {
-                return own;
-            }
-        }
-        return NavAdminScripts.ResolveAdminToolPath(install, out _);
-    }
+    private string ServiceName => _instance.Get().ServiceName;
 
     public Task<SchedulerSetting> ReadSettingAsync(CancellationToken cancellationToken)
     {
         try
         {
-            if (ReadImagePath() is not { } parsed)
+            var installation = _instance.Get();
+            if (installation.ExePath is not { } exePath)
             {
                 return Task.FromResult(new SchedulerSetting(null, null, $"Service {ServiceName} not found"));
             }
 
-            var mainConfig = parsed.ConfigPath ?? FirstExisting(
-                Path.ChangeExtension(parsed.ExePath, ".dll.config"), parsed.ExePath + ".config");
+            var mainConfig = installation.ConfigPath ?? FirstExisting(
+                Path.ChangeExtension(exePath, ".dll.config"), exePath + ".config");
             if (mainConfig == null || !File.Exists(mainConfig))
             {
                 return Task.FromResult(new SchedulerSetting(null, null, $"Config file for {ServiceName} not found"));
@@ -115,7 +93,13 @@ public sealed class BcServiceControl : IBcServiceControl
     public async Task<ControlResult> WriteSchedulerSettingAsync(bool value, CancellationToken cancellationToken)
     {
         var install = _options.BCInstance.Installation;
-        var adminToolPath = ResolveAdminToolPath();
+        var installation = _instance.Get();
+        if (!NavAdminScripts.IsLSUpdateService(install) && installation.AdminToolPath == null)
+        {
+            return ControlResult.Fail(installation.AdminToolSource);
+        }
+
+        var adminToolPath = installation.AdminToolPath ?? "";
         var result = await _powerShell.RunAsync(
             NavAdminScripts.SetSchedulerState(install).Text,
             NavAdminScripts.Parameters(install, _options.BCInstance.Name, adminToolPath, value ? "true" : "false"),

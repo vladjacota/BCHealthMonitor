@@ -21,12 +21,7 @@ public class NavAdminScriptsTests
     public void Scripts_NeverContainConfigValues(string type)
     {
         var install = Install(type);
-        var scripts = new[]
-        {
-            NavAdminScripts.GetSchedulerState(install),
-            NavAdminScripts.SetSchedulerState(install),
-            NavAdminScripts.DiscoverServiceName(install),
-        };
+        var scripts = new[] { NavAdminScripts.SetSchedulerState(install) };
 
         foreach (var script in scripts)
         {
@@ -66,29 +61,9 @@ public class NavAdminScriptsTests
     [Fact]
     public void LSUpdateService_ImportsGocModuleOnlyWhenConfigured()
     {
-        var script = NavAdminScripts.GetSchedulerState(Install("LSUpdateService"));
+        var script = NavAdminScripts.SetSchedulerState(Install("LSUpdateService"));
 
         Assert.Contains("if ($env:BCHM_GocModulePath)", script.Text);
         Assert.Contains("Get-GocInstalledPackage", script.Text);
-    }
-
-    [Fact]
-    public void ResolveAdminToolPath_ExplicitPathWins()
-    {
-        var install = new BCInstallationOptions { AdminToolPath = @"D:\x\NavAdminTool.ps1", Version = "250" };
-
-        var path = NavAdminScripts.ResolveAdminToolPath(install, out var detected);
-
-        Assert.Equal(@"D:\x\NavAdminTool.ps1", path);
-        Assert.Null(detected);
-    }
-
-    [Fact]
-    public void ResolveAdminToolPath_UsesConfiguredVersion()
-    {
-        var path = NavAdminScripts.ResolveAdminToolPath(new BCInstallationOptions { Version = "250" }, out var detected);
-
-        Assert.Equal(@"C:\Program Files\Microsoft Dynamics 365 Business Central\250\Service\NavAdminTool.ps1", path);
-        Assert.Null(detected);
     }
 }
