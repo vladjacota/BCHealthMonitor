@@ -1,6 +1,6 @@
 # 09 - Fast, truthful probes for HAProxy and NetScaler
 
-**Status:** In progress (branch `feature/fast-probes`)
+**Status:** In review (branch `feature/fast-probes`) - one live check pending: stop a running instance
 
 Analysis, measurements and sources: **`docs/HEALTH_PROBES.md`**. Owner decisions (2026-12-06): tiered design and
 targets approved; deep check = authenticated `Company` request every 30 s; target load balancers HAProxy and
@@ -63,3 +63,24 @@ NetScaler.
 ## Out of scope (possible follow-ups)
 - HAProxy `agent-check` responder (ready / drain / maint / weight %) for capacity-based weighting.
 - Locking `/health/details` and `/status` behind the API key (step 10).
+
+## Result (2026-12-06)
+- `Services/Probing/`: `HealthProbeEngine` (three independent loops; one fast round before the loops start),
+  `BcProbe`, `HealthEvaluator` and `ProbeRules` (pure, unit-tested), `HealthSnapshotStore`, `HealthMetrics`.
+  `HealthCheckService` answers from the snapshot. `BCAvailabilityService` and `CacheService` removed.
+- Startup gating: never ready before the deep check has passed once (seen live: an expired-license instance was
+  READY for ~2 s before this rule).
+- Deep check skipped (fails at once) when the fast tier knows the service is down: startup 11.6 s -> 5.3 s.
+- Session-source problems logged on change, not every round.
+- 23 new tests (206 total).
+
+**Measured (60 samples each, monitor running as a normal process on the dev laptop):**
+
+| Scenario | p50 | p99 | Answer |
+|--|--|--|--|
+| BC running (NMD-DEV-TST) | ~1 ms | <= 27 ms | 200 pass |
+| BC stopped (BC170) | ~1 ms | <= 6 ms | 503 fail (1.2.0 before: 504 after 4-18 s) |
+| SQL unreachable, BC healthy | ~1 ms | <= 20 ms | **200** (before: 26 s, node marked down) |
+| BC running, license expired (LSCentral28-2) | ~2 ms | <= 35 ms | 503, never ready: "BC has not served a request yet: HTTP 400: Your program license has expired." |
+
+Pending: "BC stopped -> 503 within <= 3 s of the stop" needs stopping a running instance (owner's OK).

@@ -62,6 +62,15 @@ IIS ARR 30 s; Azure Application Gateway 30 s / 30 s x 3.
 | BC stopped | **4.07 s** (first 12.9 s) | **18 s** | 504 | Both load balancers time out before the answer; probes pile up |
 | SQL unreachable, BC healthy | **26 s** on the first call | | 200 | **Healthy nodes are marked down; SQL is shared, so the whole farm goes down** |
 
+## 4b. After step 09 (measured 2026-12-06)
+
+| Scenario | p99 | HTTP |
+|--|--|--|
+| BC running | <= 27 ms | 200 |
+| BC stopped | <= 6 ms | 503 |
+| SQL unreachable, BC healthy | <= 20 ms | 200 |
+| BC running, license expired | <= 35 ms | 503 (never ready) |
+
 ## 5. Targets (acceptance criteria for step 09)
 
 1. **Request path:** p99 <= 100 ms, never above 500 ms, in every scenario (BC running, BC stopped, SQL down).

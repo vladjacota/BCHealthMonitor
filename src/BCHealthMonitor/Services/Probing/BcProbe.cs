@@ -109,10 +109,21 @@ public sealed class BcProbe : IBcProbe
             return null;
         }
 
-        var marker = "\"message\":\"";
-        var i = body.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-        var text = i >= 0 ? body[(i + marker.Length)..].Split('"')[0] : body;
-        text = text.Trim();
+        string text;
+        try
+        {
+            // BC: { "error": { "code": "...", "message": "Your program license has expired." } }
+            using var json = System.Text.Json.JsonDocument.Parse(body);
+            text = json.RootElement.TryGetProperty("error", out var error) && error.TryGetProperty("message", out var message)
+                ? message.GetString() ?? body
+                : body;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            text = body;
+        }
+
+        text = string.Join(' ', text.Split((char[])['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries)).Trim();
         return text.Length > 160 ? text[..160] : text;
     }
 }

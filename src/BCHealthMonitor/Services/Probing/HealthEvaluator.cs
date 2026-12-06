@@ -36,6 +36,12 @@ public static class HealthEvaluator
             return Fail(fast.Detail, fast.LatencyMs);
         }
 
+        if (snapshot.Deep is { Outcome: DeepOutcome.Fail, EverPassed: false } neverPassed)
+        {
+            // Startup gating: one tolerated failure is for a BC that was serving; this one never has.
+            return Fail($"BC has not served a request yet: {neverPassed.Detail}", fast.LatencyMs);
+        }
+
         if (snapshot.Deep is { Outcome: DeepOutcome.Fail } deep && deep.ConsecutiveFailures >= Math.Max(1, probes.DeepFailuresBeforeNotReady))
         {
             return Fail($"BC does not serve requests ({deep.ConsecutiveFailures} failed checks): {deep.Detail}", fast.LatencyMs);

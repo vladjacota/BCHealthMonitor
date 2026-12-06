@@ -15,7 +15,9 @@ public enum DeepOutcome
     Fail
 }
 
-public sealed record DeepResult(DateTimeOffset At, DeepOutcome Outcome, int ConsecutiveFailures, long LatencyMs, string Detail);
+/// <param name="EverPassed">The deep check passed at least once since the monitor started (startup gating).</param>
+public sealed record DeepResult(DateTimeOffset At, DeepOutcome Outcome, int ConsecutiveFailures, long LatencyMs, string Detail,
+    bool EverPassed = true);
 
 /// <summary>Capacity latches with hysteresis: true = this threshold currently takes the node out.</summary>
 public sealed record CapacityLatches(bool ClientOverMax, bool ClientProtection, bool WebServiceOverMax, bool TotalOverMax)

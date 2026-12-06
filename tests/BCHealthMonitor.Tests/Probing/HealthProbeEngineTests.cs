@@ -92,6 +92,21 @@ public class HealthProbeEngineTests
     }
 
     [Fact]
+    public async Task Deep_SkippedAndFailed_WhenServiceIsKnownDown()
+    {
+        var (engine, probe, _, store, startup) = Create();
+        probe.NextFast = new FastResult(DateTimeOffset.UtcNow, false, false, 0, "Service MicrosoftDynamicsNavServer$BC170 is Stopped");
+        probe.BlockDeep = new TaskCompletionSource(); // would hang if called
+
+        await engine.RunFastRoundAsync(Ct);
+        await engine.RunDeepRoundAsync(Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct);
+
+        Assert.Equal(DeepOutcome.Fail, store.Current.Deep!.Outcome);
+        Assert.Contains("Stopped", store.Current.Deep.Detail);
+        Assert.True(startup.IsStartupComplete); // a stopped instance doesn't delay startup
+    }
+
+    [Fact]
     public async Task Startup_CompletesAfterFirstFastAndDeepResult()
     {
         var (engine, _, _, _, startup) = Create();

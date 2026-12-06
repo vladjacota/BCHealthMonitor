@@ -63,7 +63,7 @@ public class SessionDataService : ISessionDataService
             return result;
         }
 
-        _logger.LogWarning("All session data sources failed");
+        _logger.LogDebug("All session data sources failed"); // the probe engine logs changes, not every round
         return SessionCounts.Empty("none", "All session data sources failed");
     }
 

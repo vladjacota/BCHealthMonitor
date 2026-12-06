@@ -89,6 +89,18 @@ public class HealthEvaluatorTests
     }
 
     [Fact]
+    public void DeepNeverPassed_FirstFailure_NotReady()
+    {
+        // Startup gating: seen live with an expired license (READY for ~2 s before the second failure).
+        var s = new HealthSnapshot(Up(), new DeepResult(Now, DeepOutcome.Fail, 1, 5, "HTTP 400: license expired", EverPassed: false), null);
+
+        var ready = HealthEvaluator.Ready(s, Now, Options());
+
+        Assert.Equal(503, ready.GetHttpStatusCode());
+        Assert.Contains("has not served a request yet", ready.Checks["bc_health"].Message);
+    }
+
+    [Fact]
     public void DeepUnauthorized_StillReady_WithExplanation()
     {
         var s = new HealthSnapshot(Up(), new DeepResult(Now, DeepOutcome.PassUnverified, 0, 5, "HTTP 401"), null);

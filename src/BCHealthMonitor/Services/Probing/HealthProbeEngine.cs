@@ -39,14 +39,24 @@ public sealed class HealthProbeEngine : BackgroundService
 
     private ProbeOptions Probes => _options.Probes;
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation(
             "Health probes: fast every {Fast}s (timeout {FastTimeout} ms), medium every {Medium}s, deep every {Deep}s while passing (timeout {DeepTimeout}s), stale after {Stale}s",
             Probes.FastIntervalSeconds, Probes.FastTimeoutMs, Probes.MediumIntervalSeconds, Probes.DeepIntervalSeconds,
             Probes.DeepTimeoutSeconds, Probes.StaleAfterSeconds);
 
-        return Task.WhenAll(
+        // One fast round first: the deep tier skips its (slow) request when the service is known to be down.
+        try
+        {
+            await RunFastRoundAsync(stoppingToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "First fast probe round failed");
+        }
+
+        await Task.WhenAll(
             LoopAsync("fast", RunFastRoundAsync, () => Seconds(Probes.FastIntervalSeconds), stoppingToken),
             LoopAsync("deep", RunDeepRoundAsync,
                 () => ProbeRules.NextDeepDelay(_store.Current.Deep, Seconds(Probes.DeepIntervalSeconds), Seconds(Probes.FastIntervalSeconds)),
@@ -70,14 +80,18 @@ public sealed class HealthProbeEngine : BackgroundService
     public async Task RunDeepRoundAsync(CancellationToken cancellationToken)
     {
         var started = _time.GetTimestamp();
-        var (outcome, latency, detail) = await _probe.DeepAsync(cancellationToken);
+        // No point waiting for a timeout when the fast tier already knows the service is down.
+        var (outcome, latency, detail) = _store.Current.Fast is { ServiceRunning: false } fast
+            ? (DeepOutcome.Fail, 0L, fast.Detail)
+            : await _probe.DeepAsync(cancellationToken);
         HealthMetrics.ProbeLatency.WithLabels("deep").Observe(_time.GetElapsedTime(started).TotalSeconds);
 
         var previous = _store.Current.Deep;
         var snapshot = _store.Update(s =>
         {
             var failures = outcome == DeepOutcome.Fail ? (s.Deep?.ConsecutiveFailures ?? 0) + 1 : 0;
-            return s with { Deep = new DeepResult(_time.GetUtcNow(), outcome, failures, latency, detail) };
+            var everPassed = outcome != DeepOutcome.Fail || (s.Deep?.EverPassed ?? false);
+            return s with { Deep = new DeepResult(_time.GetUtcNow(), outcome, failures, latency, detail, everPassed) };
         });
         HealthMetrics.DeepConsecutiveFailures.Set(snapshot.Deep!.ConsecutiveFailures);
 
@@ -110,7 +124,8 @@ public sealed class HealthProbeEngine : BackgroundService
         HealthMetrics.ProbeLatency.WithLabels("medium").Observe(_time.GetElapsedTime(started).TotalSeconds);
 
         var now = _time.GetUtcNow();
-        _store.Update(s =>
+        var previousError = _store.Current.Capacity?.SessionError;
+        var updated = _store.Update(s =>
         {
             var previous = s.Capacity;
             var fromSql = counts.IsValid && counts.Source == "sql";
@@ -127,6 +142,19 @@ public sealed class HealthProbeEngine : BackgroundService
                     cpu, memory, available, total, latches)
             };
         });
+
+        var error = updated.Capacity!.SessionError;
+        if (error != previousError)
+        {
+            if (error != null)
+            {
+                _logger.LogWarning("Session counts: {Error}; capacity checks only warn until SQL counts are back", error);
+            }
+            else if (previousError != null)
+            {
+                _logger.LogInformation("Session counts from SQL again; capacity checks enforced");
+            }
+        }
 
         HealthMetrics.CpuPercent.Set(cpu);
         HealthMetrics.MemoryPercent.Set(memory);
