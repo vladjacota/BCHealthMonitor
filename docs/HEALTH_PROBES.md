@@ -70,12 +70,14 @@ IIS ARR 30 s; Azure Application Gateway 30 s / 30 s x 3.
 
    | Tier | Checks | Interval | Per-check timeout | Effect |
    |--|--|--|--|--|
-   | Fast | Service status + TCP connect to the BC port on `127.0.0.1` | 2 s | 1 s | Decides readiness |
+   | Fast | Service status + **anonymous** `GET <BaseUrl>/ODataV4/$metadata` on `127.0.0.1` (401 or 2xx = up) | 2 s | 1 s | Decides readiness |
    | Medium | SQL session counts, CPU, memory | 5 s | SQL connect 2 s, command 2 s | Capacity; a failure keeps the last value and never blocks readiness |
-   | Deep | Authenticated BC request (`Company`) | 30 s | 5 s | Two consecutive failures = not ready |
+   | Deep | Authenticated `GET <BaseUrl><HealthEndpoint>` (default `/ODataV4/Company`) | 30 s while passing, 2 s while failing or before the first pass | 5 s | Two consecutive failures = not ready |
 
-3. **Staleness guard:** fast-tier result older than 6 s (3 rounds) -> readiness 503. The fast tier has no shared
-   dependency, so this can only remove the node itself.
+   Each tier runs in its own loop, so a slow deep check can never delay the fast tier.
+3. **Staleness guard:** fast-tier result older than **10 s** -> readiness 503. The fast tier has no shared
+   dependency, so this can only remove the node itself; 10 s (not 6 s) so a short CPU starvation on all nodes at once
+   does not remove the farm, and it still fits NetScaler's ~15 s detection.
 4. **Use `127.0.0.1`, not `localhost`,** and explicit connect timeouts everywhere.
 5. **Cache the service start time** (WMI, 1.2 s); refresh only when the service process changes.
 6. **CPU and memory are "warn" only** (200), shown on `/status` and in metrics; they never remove a node.
@@ -87,9 +89,26 @@ IIS ARR 30 s; Azure Application Gateway 30 s / 30 s x 3.
 11. **Detection end to end:** monitor adds at most ~3 s (2 s interval + 1 s timeout) to the load balancer's own
     detection: ~9-11 s on HAProxy, ~18-20 s on NetScaler.
 
-Open item to verify during implementation: whether each authenticated `Company` request leaves a BC web-service
-session behind (one call on 2026-12-05 was still listed in `[Active Session]` 20+ minutes later). If it does, reuse
-one HTTP connection/session, or lengthen the deep-tier interval.
+12. **Capacity 503s only on SQL-sourced counts** (or the last good SQL value, at most 60 s old). The fallbacks
+    (BC API, performance counter) count every session as a client session, and during a SQL outage every node falls
+    back at the same moment: with them, capacity checks only warn.
+13. **The restart executor never trusts an earlier result:** after the service is Running it probes BC directly
+    until a fresh deep check passes.
+
+### Verified before implementation (2026-12-06)
+
+- **A TCP connect to the BC port is not instance-specific.** NMD-DEV-TST, DEV-VLD and LSCentral28-2 all serve OData
+  on 9048 through http.sys, so the port answers while any of them runs. An anonymous request to the instance's own
+  path is specific: running instance -> **401** (4 ms warm, 103 ms first); stopped instance whose URL is still
+  reserved (LSC-43064) -> **503** from http.sys; unknown instance -> 404; nothing listening -> refused. The URL
+  reservations are `http://+:9048/<instance>/`, so `127.0.0.1` works as host. The instance root (`/NMD-DEV-TST/`)
+  answers 503 even when running: probe a real endpoint.
+- **The deep check does not pile up BC sessions.** 10 authenticated `Company` requests 5 s apart through one
+  connection, plus 3 on new connections: `[Active Session]` kept **one** web-service session for the caller (reused
+  or replaced). The deep check adds at most one web-service session.
+- **Without a BC user the deep check sees 401.** `install.ps1` defaults to LocalSystem; unless that identity is a
+  BC user, the deep check can only prove "BC answers" (treated as pass with a warning, logged at startup), not
+  "BC serves requests" - so detecting an expired license needs the service account to be a BC user.
 
 ## 6. Load balancer configuration (examples, check against your version's documentation)
 
