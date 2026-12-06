@@ -69,7 +69,7 @@ public class SchedulerControlService : ISchedulerControlService
     public async Task<SchedulerState> GetStateAsync()
     {
         var now = _time.GetUtcNow();
-        var setting = await _bc.ReadSettingAsync(CancellationToken.None);
+        var setting = await ReadSettingCachedAsync(now);
         var persisted = _store.Current;
         // Sessions are not read here (status calls must stay cheap); the plan reason may therefore say "unknown".
         var plan = SchedulerPlanner.PlanAutomatic(now, _options, persisted,
@@ -179,6 +179,25 @@ public class SchedulerControlService : ISchedulerControlService
 
         return new(SchedulerChangeOutcome.Started,
             $"BC restart started to turn the scheduler {onOff}. Follow progress with GET /scheduler.");
+    }
+
+    private static readonly TimeSpan SettingCacheFor = TimeSpan.FromSeconds(5);
+    private sealed record CachedSetting(DateTimeOffset At, SchedulerSetting Setting);
+
+    /// <summary>One immutable object, published atomically (this singleton serves concurrent requests).</summary>
+    private CachedSetting? _settingCache;
+
+    /// <summary>Status and details pages call this often; the setting only changes with a restart or a write.</summary>
+    private async Task<SchedulerSetting> ReadSettingCachedAsync(DateTimeOffset now)
+    {
+        if (_executor.CurrentOperation == null && Volatile.Read(ref _settingCache) is { } c && now - c.At < SettingCacheFor)
+        {
+            return c.Setting;
+        }
+
+        var setting = await _bc.ReadSettingAsync(CancellationToken.None);
+        Volatile.Write(ref _settingCache, new CachedSetting(now, setting));
+        return setting;
     }
 
     public Task ClearOverrideAsync()

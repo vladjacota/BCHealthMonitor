@@ -2,6 +2,7 @@ using System.Net;
 using BCHealthMonitor.Configuration;
 using BCHealthMonitor.Endpoints;
 using BCHealthMonitor.Services;
+using BCHealthMonitor.Services.Probing;
 using BCHealthMonitor.Services.Scheduler;
 using Microsoft.Extensions.Options;
 using Serilog;
@@ -102,22 +103,43 @@ try
     });
 
     // Add services
-    builder.Services.AddMemoryCache();
     
-    // HTTP client for BC API calls
-    builder.Services.AddHttpClient("BCApi", (sp, client) =>
+    // HTTP client for the BC API session-count fallback (medium tier)
+    builder.Services.AddHttpClient("BCApi", client => client.Timeout = TimeSpan.FromSeconds(5))
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            ConnectTimeout = TimeSpan.FromSeconds(2),
+            Credentials = System.Net.CredentialCache.DefaultCredentials // Windows auth
+        });
+
+    // Probe clients: timeouts come from the probe's own cancellation (fast 1 s, deep 5 s); no redirects.
+    static SocketsHttpHandler ProbeHandler(IServiceProvider sp, bool authenticated)
     {
-        var options = sp.GetRequiredService<IOptions<HealthMonitorOptions>>().Value;
-        client.Timeout = TimeSpan.FromSeconds(10);
-    })
-    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
-    {
-        UseDefaultCredentials = true // Windows auth
-    });
+        var handler = new SocketsHttpHandler
+        {
+            ConnectTimeout = TimeSpan.FromSeconds(2),
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        };
+        if (authenticated)
+        {
+            handler.Credentials = System.Net.CredentialCache.DefaultCredentials; // the monitor's Windows account
+        }
+        if (sp.GetRequiredService<IOptions<HealthMonitorOptions>>().Value.BCInstance.Probes.AcceptAnyServerCertificate)
+        {
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+        }
+        return handler;
+    }
+    builder.Services.AddHttpClient(BcProbe.AnonymousClient, client => client.Timeout = Timeout.InfiniteTimeSpan)
+        .ConfigurePrimaryHttpMessageHandler(sp => ProbeHandler(sp, authenticated: false));
+    builder.Services.AddHttpClient(BcProbe.AuthenticatedClient, client => client.Timeout = Timeout.InfiniteTimeSpan)
+        .ConfigurePrimaryHttpMessageHandler(sp => ProbeHandler(sp, authenticated: true));
 
     // Register services
-    builder.Services.AddSingleton<ICacheService, CacheService>();
     builder.Services.AddSingleton<IPowerShellRunner, PowerShellRunner>();
+    builder.Services.AddSingleton<IHealthSnapshotStore, HealthSnapshotStore>();
+    builder.Services.AddSingleton<IBcProbe, BcProbe>();
     builder.Services.AddSingleton<IBcInstanceInfo, BcInstanceInfo>();
     builder.Services.AddSingleton<SystemMetricsService>();
     builder.Services.AddSingleton<ISystemMetricsService>(sp => sp.GetRequiredService<SystemMetricsService>());
@@ -129,12 +151,12 @@ try
     builder.Services.AddSingleton<RestartExecutor>();
     builder.Services.AddSingleton<SchedulerLoopStatus>();
     builder.Services.AddSingleton<ISchedulerControlService, SchedulerControlService>();
-    builder.Services.AddSingleton<IBCAvailabilityService, BCAvailabilityService>();
     builder.Services.AddSingleton<IStartupStateService, StartupStateService>();
     builder.Services.AddScoped<ISessionDataService, SessionDataService>();
-    builder.Services.AddScoped<IHealthCheckService, HealthCheckService>();
+    builder.Services.AddSingleton<IHealthCheckService, HealthCheckService>();
 
-    // Background service for automatic scheduler control
+    // Background probes (health endpoints answer from their results) and automatic scheduler control
+    builder.Services.AddHostedService<HealthProbeEngine>();
     builder.Services.AddHostedService<SchedulerBackgroundService>();
 
     // Build app
@@ -145,22 +167,15 @@ try
     Log.Information("BC Health Monitor starting on port {Port}", options.Server.Port);
     Log.Information("BC Instance: {Instance}", options.BCInstance.Name);
     _ = app.Services.GetRequiredService<IBcInstanceInfo>().Get(); // logs service, BC version, server exe, admin tool
-    Log.Information("Health Check Strategy: {Strategy}", options.BCInstance.Strategy);
-    Log.Information("Startup delay: {Delay}s", options.Server.StartupDelaySeconds);
-    Log.Information("Cache duration: {Cache}s", options.Server.CacheDurationSeconds);
+    if (options.BCInstance.Strategy != HealthCheckStrategy.Auto || options.BCInstance.TcpPort != null)
+    {
+        Log.Warning("BCInstance:Strategy and BCInstance:TcpPort have no effect since 1.2.0 (fixed probe tiers, see docs/HEALTH_PROBES.md)");
+    }
     if (string.IsNullOrEmpty(options.Server.ApiKey))
     {
         Log.Warning("Server:ApiKey is not set: scheduler control endpoints (POST/DELETE /scheduler/...) are disabled");
     }
-
-    // Schedule startup completion after delay
-    var startupState = app.Services.GetRequiredService<IStartupStateService>();
-    _ = Task.Run(async () =>
-    {
-        await Task.Delay(TimeSpan.FromSeconds(options.Server.StartupDelaySeconds));
-        startupState.MarkStartupComplete();
-        Log.Information("Startup delay complete, health checks now active");
-    });
+    // Startup completes when the first fast and deep probe results exist (HealthProbeEngine), not after a fixed delay.
 
     // Map endpoints
     app.MapHealthEndpoints();

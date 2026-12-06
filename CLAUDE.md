@@ -16,6 +16,8 @@ It can also turn the BC task scheduler on/off around business hours.
 - `tests/BCHealthMonitor.Tests/` - xUnit tests
 - `scripts/` - `install.ps1`, `upgrade.ps1`, `uninstall.ps1` (deployment on the BC server)
 - `docs/plan/` - the improvement roadmap; **read `docs/plan/README.md` before starting work**
+- `docs/HEALTH_PROBES.md` - load-balancer probe practices, measured check costs and the speed targets
+  (target load balancers: HAProxy and NetScaler)
 
 ## Commands
 

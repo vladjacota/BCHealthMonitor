@@ -63,7 +63,7 @@ public class SessionDataService : ISessionDataService
             return result;
         }
 
-        _logger.LogWarning("All session data sources failed");
+        _logger.LogDebug("All session data sources failed"); // the probe engine logs changes, not every round
         return SessionCounts.Empty("none", "All session data sources failed");
     }
 
@@ -131,7 +131,7 @@ public class SessionDataService : ISessionDataService
         {
             await using var connection = new SqlConnection(BuildConnectionString(target.Database));
             await connection.OpenAsync();
-            await using var command = new SqlCommand(ActiveSessionQuery.OtherRunningNodesSql, connection);
+            await using var command = new SqlCommand(ActiveSessionQuery.OtherRunningNodesSql, connection) { CommandTimeout = CommandTimeout };
             command.Parameters.AddWithValue("@instance", _instanceName);
             command.Parameters.AddWithValue("@computer",
                 ActiveSessionQuery.ResolveComputerName(_options.BCInstance.ServerComputerName, Environment.MachineName));
@@ -144,9 +144,20 @@ public class SessionDataService : ISessionDataService
         }
     }
 
-    private string BuildConnectionString(string? database) => database != null
-        ? _options.BCInstance.SqlConnectionString.Replace("{database}", database, StringComparison.OrdinalIgnoreCase)
-        : _options.BCInstance.SqlConnectionString;
+    /// <summary>
+    /// Connection string for one database, with the probe connect timeout (SqlClient's default is 15 s, which made a
+    /// SQL outage block health answers for 15-26 s).
+    /// </summary>
+    private string BuildConnectionString(string? database)
+    {
+        var raw = database != null
+            ? _options.BCInstance.SqlConnectionString.Replace("{database}", database, StringComparison.OrdinalIgnoreCase)
+            : _options.BCInstance.SqlConnectionString;
+        return new SqlConnectionStringBuilder(raw) { ConnectTimeout = Math.Max(1, _options.BCInstance.Probes.SqlConnectTimeoutSeconds) }
+            .ConnectionString;
+    }
+
+    private int CommandTimeout => Math.Max(1, _options.BCInstance.Probes.SqlCommandTimeoutSeconds);
 
     private async Task<IReadOnlyList<int>?> GetRunningInstanceIdsAsync(string computer)
     {
@@ -161,7 +172,7 @@ public class SessionDataService : ISessionDataService
 
         await using var connection = new SqlConnection(BuildConnectionString(target.Database));
         await connection.OpenAsync();
-        await using var command = new SqlCommand(ActiveSessionQuery.RunningInstanceIdsSql, connection);
+        await using var command = new SqlCommand(ActiveSessionQuery.RunningInstanceIdsSql, connection) { CommandTimeout = CommandTimeout };
         command.Parameters.AddWithValue("@instance", _instanceName);
         command.Parameters.AddWithValue("@computer", computer);
 
@@ -187,7 +198,7 @@ public class SessionDataService : ISessionDataService
         _logger.LogDebug("Querying Active Session table in database: {Database}",
             tenantDb ?? connection.Database);
 
-        await using var command = new SqlCommand(countSql, connection);
+        await using var command = new SqlCommand(countSql, connection) { CommandTimeout = CommandTimeout };
         command.Parameters.AddWithValue("@instance", _instanceName);
         command.Parameters.AddWithValue("@computer", computer);
         if (runningIds != null)

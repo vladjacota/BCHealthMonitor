@@ -37,47 +37,57 @@ BC Health Monitor enables load balancer integration and proactive monitoring for
 
 ## Health Status Levels
 
-| Status | HTTP Code | Meaning |
-|--------|-----------|---------|
-| **Healthy** | `200` | All checks pass, resources under warning thresholds |
-| **Degraded** | `200` | Resources between warning and max thresholds (proactive alert) |
-| **Unhealthy** | `503` | Resources exceed max threshold, don't route traffic |
-| **Unreachable** | `504` | Cannot connect to BC service |
+| Status | HTTP | `health` | Meaning |
+|--------|------|----------|---------|
+| **Healthy** | `200` | `pass` | In rotation |
+| **Degraded** | `200` | `warn` | In rotation, something to look at (CPU, memory, session warning level) |
+| **Unhealthy** | `503` | `fail` | Out of rotation |
 
-### Three-Tier Threshold Logic
-
-Each resource check uses Warning and Max thresholds:
-- Value < Warning → **Healthy**
-- Warning ≤ Value < Max → **Degraded** (still serves traffic, triggers alert)
-- Value ≥ Max → **Unhealthy** (remove from load balancer pool)
+Every answer is **503 when out of rotation, never 504**, and carries `data_age_ms`: endpoints answer from
+background probes (see [How the checks work](#how-the-checks-work)), typically in 1-30 ms.
 
 ## Health Check Logic
 
-### `/health/client` (for Web Client load balancer)
+### How the checks work
 
-Returns `503` (Unhealthy) when:
-- BC service is unreachable (`504`)
-- CPU usage exceeds **Max** threshold
-- Memory usage exceeds **Max** threshold
-- WebClient sessions exceed **Max** threshold
+The monitor probes in the background, in three independent tiers; endpoints never wait on BC or SQL.
+Rationale and measurements: [`docs/HEALTH_PROBES.md`](docs/HEALTH_PROBES.md).
 
-Returns `200` (Degraded) when:
-- Any resource between **Warning** and **Max** thresholds
+| Tier | Every | Checks |
+|------|-------|--------|
+| Fast | 2 s | Windows service running + anonymous `GET <BaseUrl>/ODataV4/$metadata` (401/2xx = BC answers). Instance-specific even when instances share a port. |
+| Medium | 5 s | SQL session counts (2 s timeouts), CPU, memory |
+| Deep | 30 s while passing, 2 s while failing | Authenticated `GET <BaseUrl><HealthEndpoint>` (default `/ODataV4/Company`): proves BC serves requests (e.g. catches an expired license) |
 
-### `/health/webservices` (for API load balancer)
+A node is **ready** when the fast tier is fresh (< 10 s), the service runs, BC answers, and the deep check has
+passed at least once and has not failed twice in a row. The deep check needs the monitor's account to be a BC
+user; otherwise BC answers 401 and only "BC answers" is verified (logged at startup).
 
-Returns `503` (Unhealthy) when:
-- BC service is unreachable (`504`)
-- CPU/memory usage exceeds **Max** threshold
-- WebClient sessions exceed **Warning** threshold (protects POS/client capacity)
-- WebService sessions exceed **Max** threshold
+### `/health/ready` (recommended for load balancers)
+
+Ready = BC answers and serves requests (above), not draining. No capacity rules. `503` while starting.
+
+### `/health/client` (web client load balancer)
+
+`503` when not ready, or when **client sessions reached `Max`** (back in only below `Max` minus
+`RecoveryMarginPercent`, so it does not flap). `200` + `warn` for CPU/memory over Warning, sessions over Warning.
+
+### `/health/webservices` (API load balancer)
+
+`503` when not ready, when **client sessions reached Warning** (protects POS/client capacity) or **web service
+sessions reached `Max`**, both with hysteresis.
+
+**Capacity only takes a node out on fresh SQL counts.** When SQL is unreachable, every node falls back to other
+sources at the same moment, so capacity then only warns: a SQL outage never takes healthy nodes out. **CPU and
+memory never take a node out** (they hit all nodes at once); they show as `warn` and in metrics.
 
 ### `/health/scheduler` (for monitoring)
 
-Returns `503` when:
-- BC service is unreachable
-- CPU/memory thresholds exceeded
-- Scheduler cannot be controlled (error condition)
+`200` when the scheduler runs outside business hours; `503` otherwise or when BC is not ready.
+
+### `/health/live`
+
+`200` while the monitor process answers. Checks nothing else.
 
 ## Configuration
 
@@ -87,19 +97,14 @@ Edit `appsettings.json`:
 {
   "Server": {
     "Port": 5080,
-    "CacheDurationSeconds": 5,
-    "StartupDelaySeconds": 20,
     "BindAddress": "*",
     "ApiKey": ""
   },
   "BCInstance": {
     "Name": "BC",
     "BaseUrl": "http://localhost:7048/BC",
-    "HealthEndpoint": "/ODataV4/$metadata",
-    "Strategy": "Auto",
-    "TcpPort": null,
+    "HealthEndpoint": "/ODataV4/Company",
     "ServiceName": "",
-    "HealthCheckTimeoutSeconds": 5,
     "SqlConnectionString": "Server=localhost;Database={database};Integrated Security=true;TrustServerCertificate=true",
     "TenantDatabases": ["Tenant1", "Tenant2"],
     "ApplicationDatabase": "AppDb",
@@ -166,35 +171,43 @@ Edit `appsettings.json`:
 | WebService Sessions | 56 (~70%) | 80 | Warning before blocking |
 | Total Sessions | 200 (80%) | 250 | Global session pressure |
 
-### BC Availability Check Strategies
-
-BC on-premise has **no native `/health` endpoint**. The service supports multiple strategies to check BC availability:
-
-| Strategy | Description | When to Use |
-|----------|-------------|-------------|
-| `Auto` | Fallback chain: HTTP → TCP → Service → PerfCounter | **Default.** Works in most environments |
-| `Http` | HTTP endpoint check only (OData metadata) | When OData is enabled and you want full web stack validation |
-| `Tcp` | TCP port connectivity only | When web services are disabled but you want fast port check |
-| `Service` | Windows Service status only | When network checks are unreliable |
-| `PerfCounter` | BC Performance Counter only | Proves BC is actually processing requests |
-| `Combined` | HTTP + Service + PerfCounter must ALL pass | Deep health validation for critical systems |
-
-#### Strategy Configuration
+### Probe settings
 
 ```json
 "BCInstance": {
-  "Strategy": "Auto",
-  "TcpPort": 7046,
-  "ServiceName": ""
+  "BaseUrl": "http://localhost:9048/NMD-DEV-TST",
+  "HealthEndpoint": "/ODataV4/Company",
+  "Probes": {
+    "FastIntervalSeconds": 2,
+    "FastTimeoutMs": 1000,
+    "FastTimeoutsBeforeDown": 2,
+    "AcceptAnyServerCertificate": false,
+    "MediumIntervalSeconds": 5,
+    "SqlConnectTimeoutSeconds": 2,
+    "SqlCommandTimeoutSeconds": 2,
+    "DeepIntervalSeconds": 30,
+    "DeepTimeoutSeconds": 5,
+    "DeepFailuresBeforeNotReady": 2,
+    "StaleAfterSeconds": 10,
+    "SessionCountsMaxAgeSeconds": 60,
+    "RecoveryMarginPercent": 10,
+    "Tenant": ""
+  }
 }
 ```
 
-- **Strategy**: One of `Auto`, `Http`, `Tcp`, `Service`, `PerfCounter`, `Combined`
-- **TcpPort**: Required for `Tcp` strategy, optional for `Auto`. Set to `null` to skip TCP in Auto mode. Common BC ports:
-  - `7046` - Client Services (RTC, Web Client)
-  - `7047` - SOAP Web Services  
-  - `7048` - OData Web Services
-  - `7049` - Developer Services
+- **BaseUrl**: the instance's OData base URL. `localhost` is probed as `127.0.0.1` (a refused `localhost`
+  connection costs ~4 s on Windows).
+- **HealthEndpoint**: deep-check path. The 1.1.0 default `/ODataV4/$metadata` (0.4-1.4 s per authenticated call) is
+  replaced by `/ODataV4/Company` automatically; set another path to override.
+- **FastTimeoutsBeforeDown**: a slow-but-alive BC (fast check timing out) only counts as down after this many
+  timeouts in a row, so peak load on all nodes does not drop the farm. Stopped/503/404/refused count at once.
+- **HTTPS BaseUrl**: the host name must match the service tier's certificate (`localhost` is only rewritten to
+  `127.0.0.1` for plain HTTP). With a self-signed or untrusted certificate set `AcceptAnyServerCertificate: true`.
+- **Probes:Tenant**: tenant for the deep check on multitenant instances (e.g. `default`).
+- **No longer used since 1.2.0:** `Strategy`, `TcpPort`, `HealthCheckTimeoutSeconds`, `Server:CacheDurationSeconds`,
+  and `Server:StartupDelaySeconds` for health (startup ends after the first fast and deep results). A warning is
+  logged when `Strategy`/`TcpPort` are set.
 - **ServiceName**: Windows service name, with or without the `MicrosoftDynamicsNavServer$` prefix. If empty, `MicrosoftDynamicsNavServer$<Name>`
 
 ### BC Installation Types
@@ -235,6 +248,24 @@ BC on-premise has **no native `/health` endpoint**. The service supports multipl
 - **ApiKey**: required in the `X-Api-Key` header for the scheduler control endpoints; empty disables them.
   Treat it as a secret: `install.ps1` limits the settings file to administrators and the service account
 - **StartupDelaySeconds**: Wait time before health checks become active (allows BC to start)
+
+## Upgrading to 1.2.0
+
+Readiness now really checks BC: 1.1.0 fell back to "Windows service running", which hid configuration problems.
+`upgrade.ps1` keeps your `appsettings.json`, so check these **before** upgrading, and **upgrade one node at a time**:
+
+1. **Multitenant instances:** set `BCInstance:Probes:Tenant` to a mounted tenant (e.g. `default`). Without it the
+   deep check gets "The tenant 'default' is not mounted or does not exist" and the node is not ready (logged as an
+   error naming the setting).
+2. **HTTPS BaseUrl:** the host must match the service tier's certificate, or set `Probes:AcceptAnyServerCertificate`.
+3. **Account:** the deep check runs as the monitor's service account. If it is not a BC user, BC answers 401: the
+   node is still ready, but an expired license or a BC that cannot serve requests is not detected (logged warning).
+4. **Scheduler control:** `SchedulerControl:Enabled` and `AllowRestart` default to `false` (see scheduler section).
+5. **API key:** set `Server:ApiKey` to re-enable the control endpoints.
+
+`upgrade.ps1` waits up to 90 s for `/health/ready` and stops with the reason if the node is not ready. Fix that
+before upgrading the next node. Settings no longer used: `Strategy`, `TcpPort`, `HealthCheckTimeoutSeconds`,
+`Server:CacheDurationSeconds`, `Server:StartupDelaySeconds` (for health).
 
 ## Session Data Sources
 
@@ -285,20 +316,13 @@ New-NetFirewallRule -DisplayName "BC Health Monitor" `
 ### Health Endpoints
 
 ```bash
-# Aggregate health
-GET http://localhost:5080/health
-
-# Client health (for load balancer)
-GET http://localhost:5080/health/client
-
-# Web services health (for API load balancer)
-GET http://localhost:5080/health/webservices
-
-# Scheduler health
-GET http://localhost:5080/health/scheduler
-
-# Detailed diagnostics
-GET http://localhost:5080/health/details
+GET http://localhost:5080/health/ready         # readiness for load balancers (BC answers and serves requests)
+GET http://localhost:5080/health/live          # the monitor process answers
+GET http://localhost:5080/health/client        # web client load balancer (readiness + client capacity)
+GET http://localhost:5080/health/webservices   # API load balancer (readiness + client protection + WS capacity)
+GET http://localhost:5080/health               # readiness + CPU/memory (warn only)
+GET http://localhost:5080/health/scheduler     # scheduler state
+GET http://localhost:5080/health/details       # everything, for troubleshooting
 ```
 
 ### Scheduler Control
@@ -467,35 +491,45 @@ GET http://localhost:5080/status
 | `bc_health_sessions_webservice` | Web service sessions |
 | `bc_health_sessions_background` | Background/Job Queue sessions |
 | `bc_health_scheduler_enabled` | Scheduler state (1=enabled, 0=disabled, -1=unknown) |
-| `bc_health_status` | Health status by endpoint (1=healthy) |
+| `bc_health_scheduler_restart_pending` | A BC restart is needed to reach the desired scheduler state |
+| `bc_health_status` | Per endpoint (`ready`, `client`, `webservices`, `aggregate`): 1 = in rotation, 0 = out |
+| `bc_health_deep_check_failures` | Consecutive failed deep checks |
+| `bc_health_probe_latency_seconds` | Probe latency histogram by tier (`fast`, `medium`, `deep`) |
 
 ## Load Balancer Configuration
 
-### Azure Load Balancer
+Probe `/health/client` for the web client pool and `/health/webservices` for the web service pool (or
+`/health/ready` when you do not want capacity rules). Any status code other than 200 means "out".
+Details and sources: [`docs/HEALTH_PROBES.md`](docs/HEALTH_PROBES.md). Check the examples against your version's
+documentation.
+
+### HAProxy
+
+```haproxy
+backend bc_webclient
+    option httpchk GET /health/client
+    http-check expect status 200
+    default-server inter 2s fall 3 rise 2
+    server bc1 10.0.1.11:443 check port 5080 ssl verify none
+    server bc2 10.0.1.12:443 check port 5080 ssl verify none
+```
+
+Marks a node down after ~6-8 s, up after ~4 s.
+
+### NetScaler
 
 ```
-Health probe:
-  - Protocol: HTTP
-  - Port: 5080
-  - Path: /health/client (or /health/webservices)
-  - Interval: 5 seconds
-  - Unhealthy threshold: 2
+add lb monitor mon_bchm_client HTTP -respCode 200 -httpRequest "GET /health/client" -destPort 5080 -interval 5 -resptimeout 2 -retries 3
+bind service svc_bc1_webclient -monitorName mon_bchm_client
 ```
 
-### NGINX
+Marks a node down after ~15-17 s. Keep `interval` > `resptimeout` (NetScaler requires it).
 
-```nginx
-upstream bc_clients {
-    server bc1.internal:443;
-    server bc2.internal:443;
-}
+### Drain time
 
-server {
-    location /health {
-        proxy_pass http://localhost:5080/health/client;
-    }
-}
-```
+Before a scheduler restart the node answers 503 "Draining" for `SchedulerControl:DrainSeconds`. It must cover the
+load balancer's detection time plus up to 3 s of monitor staleness: HAProxy ~8 s, NetScaler ~17 s, so the
+**30 s default fits both**. Other load balancers: interval x failures + timeout + 3 s (+ margin).
 
 ## Troubleshooting
 
@@ -507,13 +541,12 @@ server {
    - SQL read access (for session queries)
    - Log folder write access
 
-### Health checks returning 504
+### Node not ready (503)
 
-1. Verify BC service is running: `Get-Service MicrosoftDynamicsNavServer$BC`
-2. Check BC URL in configuration
-3. Test BC health endpoint directly: `Invoke-WebRequest http://localhost:7048/BC/ODataV4/$metadata`
-4. Try different strategy: Set `"Strategy": "Service"` to check Windows Service directly
-5. Check logs for availability check details
+1. `GET /health/details`: `bc_health` and `bc_deep_check` say why (service stopped, HTTP 503 from http.sys,
+   unknown path 404, deep check `HTTP 400: Your program license has expired.`, stale data)
+2. Check `BCInstance:BaseUrl` points at this instance (`http://localhost:<ODataPort>/<Instance>`)
+3. Deep check failing with 401 only means the monitor's account is not a BC user; that is a warning, not a failure
 
 ### Session counts showing 0
 
@@ -559,9 +592,9 @@ groups:
 ### External Monitoring
 
 Poll health endpoints and parse JSON response:
-- **Healthy/Degraded** (`status: "Healthy"` or `"Degraded"`) → Server operational
-- **Unhealthy** (`status: "Unhealthy"`, HTTP 503) → Remove from pool, alert ops
-- **Unreachable** (`status: "Unreachable"`, HTTP 504) → BC down, escalate
+- **`health: "pass"` / `"warn"`** (HTTP 200) → in rotation; `warn` deserves a look
+- **`health: "fail"`** (HTTP 503) → out of rotation; `checks.bc_health.message` says why
+- **`data_age_ms` growing past ~10000** → the monitor's probe loop is stuck (readiness turns 503 by itself)
 
 ## Contributing
 

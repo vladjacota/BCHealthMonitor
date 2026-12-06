@@ -17,17 +17,19 @@ public sealed class BcServiceControl : IBcServiceControl
     private readonly HealthMonitorOptions _options;
     private readonly IPowerShellRunner _powerShell;
     private readonly IServiceScopeFactory _scopes;
-    private readonly IBCAvailabilityService _availability;
+    private readonly BCHealthMonitor.Services.Probing.IBcProbe _probe;
+    private readonly object _startGate = new();
+    private (DateTime CheckedUtc, bool Running, DateTime? StartedUtc)? _startCache;
     private readonly ILogger<BcServiceControl> _logger;
     private readonly IBcInstanceInfo _instance;
 
     public BcServiceControl(IOptions<HealthMonitorOptions> options, IPowerShellRunner powerShell, IServiceScopeFactory scopes,
-        IBCAvailabilityService availability, IBcInstanceInfo instance, ILogger<BcServiceControl> logger)
+        BCHealthMonitor.Services.Probing.IBcProbe probe, IBcInstanceInfo instance, ILogger<BcServiceControl> logger)
     {
         _options = options.Value;
         _powerShell = powerShell;
         _scopes = scopes;
-        _availability = availability;
+        _probe = probe;
         _instance = instance;
         _logger = logger;
     }
@@ -55,7 +57,7 @@ public sealed class BcServiceControl : IBcServiceControl
             var configured = NstConfigLocator.ReadEnableTaskScheduler(File.ReadAllText(settingsFile));
             var writtenUtc = File.GetLastWriteTimeUtc(settingsFile);
 
-            var (running, startedUtc) = ServiceProcessStart();
+            var (running, startedUtc) = CachedServiceProcessStart();
             bool? effective = !running
                 ? configured                         // stopped: the next start uses the file
                 : startedUtc is { } start && start > writtenUtc ? configured : null;
@@ -124,6 +126,11 @@ public sealed class BcServiceControl : IBcServiceControl
 
     public Task<ControlResult> RestartServiceAsync(CancellationToken cancellationToken) => Task.Run(() =>
     {
+        lock (_startGate)
+        {
+            _startCache = null;
+        }
+
         try
         {
             using var service = new ServiceController(ServiceName);
@@ -150,10 +157,53 @@ public sealed class BcServiceControl : IBcServiceControl
         }
     }, cancellationToken);
 
+    /// <summary>
+    /// Probes BC directly (never the background snapshot, which may hold a pass from before the restart): BC answers
+    /// on its own URL and the authenticated deep check does not fail.
+    /// </summary>
     public async Task<bool> IsRespondingAsync(CancellationToken cancellationToken)
     {
-        var check = await _availability.CheckAvailabilityAsync();
-        return check.Status == HealthStatus.Healthy;
+        var fast = await _probe.FastAsync(cancellationToken);
+        if (!fast.ServiceRunning || !fast.BcAnswers)
+        {
+            return false;
+        }
+
+        var (outcome, _, _) = await _probe.DeepAsync(cancellationToken);
+        return outcome != BCHealthMonitor.Services.Probing.DeepOutcome.Fail;
+    }
+
+    /// <summary>
+    /// The WMI lookup costs ~1.2 s and the start time only changes when the service restarts: cache it for 60 s,
+    /// re-read at once when the service status no longer matches, and drop it on our own restarts.
+    /// </summary>
+    private (bool Running, DateTime? StartedUtc) CachedServiceProcessStart()
+    {
+        bool runningNow;
+        try
+        {
+            using var service = new ServiceController(ServiceName);
+            runningNow = service.Status == ServiceControllerStatus.Running;
+        }
+        catch (InvalidOperationException)
+        {
+            runningNow = false;
+        }
+
+        lock (_startGate)
+        {
+            if (_startCache is { } c && c.Running == runningNow && DateTime.UtcNow - c.CheckedUtc < TimeSpan.FromSeconds(60))
+            {
+                return (c.Running, c.StartedUtc);
+            }
+        }
+
+        var fresh = ServiceProcessStart();
+        lock (_startGate)
+        {
+            _startCache = (DateTime.UtcNow, fresh.Running, fresh.StartedUtc);
+        }
+        return fresh;
     }
 
     private (bool Running, DateTime? StartedUtc) ServiceProcessStart()

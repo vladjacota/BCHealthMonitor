@@ -8,7 +8,7 @@ public class HealthResultTests
     [InlineData(HealthStatus.Healthy, 200)]
     [InlineData(HealthStatus.Degraded, 200)]
     [InlineData(HealthStatus.Unhealthy, 503)]
-    [InlineData(HealthStatus.Unreachable, 504)]
+    [InlineData(HealthStatus.Unreachable, 503)] // 504 means "gateway timeout"; out of rotation is always 503
     public void GetHttpStatusCode_ReturnsCorrectCode(HealthStatus status, int expectedCode)
     {
         var result = new HealthResult { Status = status };
