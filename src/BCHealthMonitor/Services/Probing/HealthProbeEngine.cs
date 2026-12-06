@@ -26,6 +26,8 @@ public sealed class HealthProbeEngine : BackgroundService
     /// <summary>Incremented whenever the fast tier sees the service not running: deep results from before are void.</summary>
     private int _serviceGeneration;
     private bool _warnedUnverified;
+    /// <summary>Deep outcome last considered for logging (deep loop only).</summary>
+    private (DeepOutcome Outcome, string Detail)? _lastLoggedDeep;
 
     public HealthProbeEngine(IBcProbe probe, IServiceScopeFactory scopes, ISystemMetricsService system, IHealthSnapshotStore store,
         IStartupStateService startup, ISchedulerControlService scheduler, IDrainState drain, IOptions<HealthMonitorOptions> options,
@@ -103,21 +105,33 @@ public sealed class HealthProbeEngine : BackgroundService
             : await _probe.DeepAsync(cancellationToken);
         HealthMetrics.ProbeLatency.WithLabels("deep").Observe(_time.GetElapsedTime(started).TotalSeconds);
 
-        if (generation != Volatile.Read(ref _serviceGeneration))
+        // The generation is checked inside the store's lock: the fast tier increments it before its own update, so a
+        // stop either lands before this check (result discarded) or its update runs after ours (and clears Deep).
+        var discarded = false;
+        var snapshot = _store.Update(s =>
+        {
+            if (generation != Volatile.Read(ref _serviceGeneration))
+            {
+                discarded = true;
+                return s;
+            }
+
+            var failures = outcome == DeepOutcome.Fail ? (s.Deep?.ConsecutiveFailures ?? 0) + 1 : 0;
+            var everPassed = outcome != DeepOutcome.Fail || (s.Deep?.EverPassed ?? false);
+            return s with { Deep = new DeepResult(_time.GetUtcNow(), outcome, failures, latency, detail, everPassed) };
+        });
+        if (discarded)
         {
             // The service stopped while this request was in flight: its answer belongs to the old service lifetime.
             _logger.LogDebug("Discarding deep check result from before a service stop ({Outcome})", outcome);
             return;
         }
-
-        var previous = _store.Current.Deep;
-        var snapshot = _store.Update(s =>
-        {
-            var failures = outcome == DeepOutcome.Fail ? (s.Deep?.ConsecutiveFailures ?? 0) + 1 : 0;
-            var everPassed = outcome != DeepOutcome.Fail || (s.Deep?.EverPassed ?? false);
-            return s with { Deep = new DeepResult(_time.GetUtcNow(), outcome, failures, latency, detail, everPassed) };
-        });
         HealthMetrics.DeepConsecutiveFailures.Set(snapshot.Deep!.ConsecutiveFailures);
+
+        // Change-only logging tracks what was last logged, not the snapshot: a stopped service clears Deep every fast
+        // round, which would otherwise log the same warning on every deep round (~30 per minute).
+        var changed = _lastLoggedDeep is not { } last || last.Outcome != outcome || last.Detail != detail && outcome == DeepOutcome.Fail;
+        _lastLoggedDeep = (outcome, detail);
 
         if (outcome == DeepOutcome.PassUnverified && !_warnedUnverified)
         {
@@ -126,7 +140,7 @@ public sealed class HealthProbeEngine : BackgroundService
                 "Deep check got {Detail}: the monitor's account is not a BC user, so only 'BC answers' is verified, not 'BC serves requests' " +
                 "(an expired license would not be detected). Run the monitor under an account that is a BC user to enable it.", detail);
         }
-        else if (previous?.Outcome != outcome || previous.Detail != detail && outcome == DeepOutcome.Fail)
+        else if (changed)
         {
             if (outcome == DeepOutcome.Fail && ProbeRules.IsTenantProblem(detail))
             {
