@@ -15,8 +15,9 @@ It can also turn the BC task scheduler on/off around business hours.
   - `Services/` - `HealthCheckService` (answers from the probe snapshot), `SessionDataService` (SQL -> BC API ->
     perf counter fallback), `SchedulerControlService` + `SchedulerBackgroundService` (scheduler control with BC
     restarts), `SystemMetricsService` (CPU/memory)
-  - `Endpoints/` - `/health*`, `/scheduler*`, `/metrics`, `/status` (`StatusPage` renders it; no I/O on any
-    read endpoint: keep it that way)
+  - `Endpoints/` - `/health*`, `/scheduler*`, `/metrics`, `/status` (`StatusPage` renders it). `/health*` and
+    `/status` do no I/O (memory only; keep it that way). `GET /scheduler` does read the settings file on purpose
+    (`GetStateAsync`, cached 5 s).
 - `tests/BCHealthMonitor.Tests/` - xUnit tests
 - `scripts/` - `install.ps1`, `upgrade.ps1`, `uninstall.ps1` (deployment on the BC server)
 - `docs/plan/` - the improvement roadmap; **read `docs/plan/README.md` before starting work**

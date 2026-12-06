@@ -49,10 +49,8 @@ public sealed class BcInstanceInfo : IBcInstanceInfo
         _logger = logger;
     }
 
-    public BcInstallation? Cached
-    {
-        get { lock (_gate) { return _cached; } }
-    }
+    /// <summary>Lock-free: <see cref="Get"/> holds the lock while it reads the registry and the exe's version.</summary>
+    public BcInstallation? Cached => Volatile.Read(ref _cached);
 
     public BcInstallation Get()
     {
@@ -64,7 +62,7 @@ public sealed class BcInstanceInfo : IBcInstanceInfo
             }
 
             var previous = _cached;
-            _cached = Read();
+            Volatile.Write(ref _cached, Read());
             _cachedAt = DateTime.UtcNow;
 
             if (previous == null || previous.Version != _cached.Version || previous.ExePath != _cached.ExePath)

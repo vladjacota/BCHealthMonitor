@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 namespace BCHealthMonitor.Endpoints;
 
 /// <summary>
-/// One request to each page right after Kestrel starts listening, so the first real request is not a cold one
+/// Requests to each page once Kestrel listens and startup completed, so the first real request is not a cold one
 /// (measured: first /status 116 ms cold vs 1-5 ms warm; docs/STATUS_PAGE.md). Best effort: failures are logged at
 /// debug and change nothing.
 /// </summary>
@@ -27,6 +27,14 @@ public static class WarmUp
         if (LocalUrl(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses) is not { } baseUrl)
         {
             return; // in-process test server: nothing listens
+        }
+
+        // Before startup completes the health endpoints answer a short "Starting"; wait (up to 30 s) so the warm-up
+        // runs the real result serialization too. /status renders the same code either way.
+        var startup = app.Services.GetRequiredService<BCHealthMonitor.Services.IStartupStateService>();
+        for (var waited = 0; !startup.IsStartupComplete && waited < 300 && !app.Lifetime.ApplicationStopping.IsCancellationRequested; waited++)
+        {
+            await Task.Delay(100, app.Lifetime.ApplicationStopping).ContinueWith(_ => { });
         }
 
         var started = System.Diagnostics.Stopwatch.GetTimestamp();

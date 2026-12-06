@@ -44,24 +44,29 @@
   on fallback counts); BC version and deep check; scheduler (running value, "not verified" when unknown, should
   be, restart pending, halted, in progress, reason); warnings only for what is not passing; footer. Everything in
   the "Cut" list is gone. `Cache-Control: no-store`.
-- Warm-up: right after Kestrel listens, the monitor calls `/status`, `/health/details`, `/health/ready` and
-  `/metrics` 40 times each over loopback (tiered JIT optimizes a method after ~30 calls), logged as "Pages warmed
-  up ... in N ms" (1.1-1.6 s, in the background).
+- Warm-up: once Kestrel listens and startup completed (waits up to 30 s), the monitor calls `/status`,
+  `/health/details`, `/health/ready` and `/metrics` 40 times each over loopback (tiered JIT optimizes a method after
+  ~30 calls), logged as "Pages warmed up ... in N ms" (0.8-1.6 s, in the background).
+- `IBcInstanceInfo.Cached` and `SchedulerStateStore.Current` are lock-free reads, so the page never waits for the
+  5-minute registry refresh or a state-file write.
 - Small fixes: business-hours fallback (unknown time zone) now honours `Days`; memory comes from
   `GlobalMemoryStatusEx` (machine memory; the 1.1.0 fallback used the monitor's own working set and a made-up
   16 GB total); `Logging:ApplicationInsights` removed (unknown keys in installed configs are ignored).
 - Not done (optional, owner said to drop nice-to-haves): `Server:DetailsAccess`.
 
-**Measured (dev laptop, NMD-DEV-TST, same harness as the spike)**
+**Measured (dev laptop, NMD-DEV-TST, the spike's harness: one HttpClient with keep-alive, total time per request)**
 
-| | before (spike) | after |
-|--|--|--|
-| first `/status` after start, server time (curl, connect -> first byte) | 572 ms (total) | 2.3-4.7 ms |
-| 10 s cadence for 2 min, server time, max | 139 ms (WMI refresh) | 4.7 ms |
-| warm p99, `/status` | 6.7 ms | 0.7 ms (U-NMD-HealthCheck `/status`: 1.4-1.6 ms) |
-| page size | 5.8 KB | 2.2 KB (worst case in tests: < 6 KB) |
+Both monitors started together, first request 12 s after start, then every 10 s for 2 minutes (13 requests each),
+two runs. The client and both connections were opened first with `/live` / `/health/live`.
 
-Side by side at a 10 s cadence (fresh curl process per request), server time: U-NMD-HealthCheck 334 ms first, then
-0.9-5.5 ms; BCHealthMonitor 4.7 ms first, then 0.7-2.8 ms. Total time including the new TCP connection varies
-2-29 ms for **both** monitors on this laptop (loopback connect alone 2-21 ms): machine noise, not the page. A
-browser reuses its keep-alive connection across the 10 s refreshes.
+| `/status` | before (spike) | after, run 1 | after, run 2 | U-NMD-HealthCheck, same runs |
+|--|--|--|--|--|
+| first request | 572 ms | 1.6 ms | 2.0 ms | 22.6 / 21.1 ms |
+| max over 2 min | 139 ms (WMI refresh) | 4.3 ms | 4.2 ms | 22.6 / 21.1 ms |
+| requests > 10 ms | at least 3 of 13 | 0 | 0 | 2 / 1 |
+| warm p99 (100 in a row) | 6.7 ms | 0.7 ms | | 1.4-1.6 ms |
+| page size | 5.8 KB | 2.2 KB (worst case in tests < 6 KB) | | |
+
+Server time alone (curl, connect -> first byte, a new curl process per request): first request 2.3-4.7 ms, max
+4.7 ms over 2 minutes. With a new TCP connection per request the total varies 2-29 ms for **both** monitors on this
+laptop (the loopback connect alone takes 2-21 ms); a browser reuses its keep-alive connection across refreshes.
