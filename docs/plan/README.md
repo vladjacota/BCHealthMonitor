@@ -15,8 +15,8 @@ acceptance criteria, how to verify, and decisions that need the owner. A step fi
 | 05 | [Scheduler control that actually works](05-scheduler-control.md) | Done | #7 |
 | 06 | [Secure the control endpoints](06-endpoint-security.md) | Done | #6 |
 | 07 | [One robust PowerShell runner](07-powershell-runner.md) | Done | #5 |
-| 08 | [Version detection + ServiceName](08-version-servicename.md) | In review | `feature/version-servicename` |
-| 09 | [Probe timeouts](09-probe-timeouts.md) | Todo | |
+| 08 | [Version detection + ServiceName](08-version-servicename.md) | Done | #8 |
+| 09 | [Fast, truthful probes (HAProxy, NetScaler)](09-probe-timeouts.md) | In progress | `feature/fast-probes` |
 | 10 | [Status page + small fixes](10-small-fixes.md) | Todo | |
 | 11 | [OpenTelemetry + built-in health checks](11-otel-healthchecks.md) | Todo | |
 | 12 | [MCP server](12-mcp-server.md) | Todo | |

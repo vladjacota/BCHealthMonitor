@@ -1,6 +1,6 @@
 # 08 - Version detection + ServiceName normalization
 
-**Status:** In review (branch `feature/version-servicename`)
+**Status:** Done (PR #8)
 
 ## Problem
 - `GetStandardAdminToolPath` (duplicated in two services) picks the **newest** version folder under
