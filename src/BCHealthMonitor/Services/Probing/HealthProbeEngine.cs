@@ -1,0 +1,199 @@
+using BCHealthMonitor.Configuration;
+using BCHealthMonitor.Models;
+using Microsoft.Extensions.Options;
+
+namespace BCHealthMonitor.Services.Probing;
+
+/// <summary>
+/// Runs the three probe tiers in independent loops (a slow deep check can never delay the fast tier) and publishes
+/// the results to <see cref="IHealthSnapshotStore"/>. Health endpoints only read that snapshot.
+/// </summary>
+public sealed class HealthProbeEngine : BackgroundService
+{
+    private readonly IBcProbe _probe;
+    private readonly IServiceScopeFactory _scopes;
+    private readonly ISystemMetricsService _system;
+    private readonly IHealthSnapshotStore _store;
+    private readonly IStartupStateService _startup;
+    private readonly ISchedulerControlService _scheduler;
+    private readonly BCInstanceOptions _options;
+    private readonly TimeProvider _time;
+    private readonly ILogger<HealthProbeEngine> _logger;
+    private bool? _lastReady;
+    private bool _warnedUnverified;
+
+    public HealthProbeEngine(IBcProbe probe, IServiceScopeFactory scopes, ISystemMetricsService system, IHealthSnapshotStore store,
+        IStartupStateService startup, ISchedulerControlService scheduler, IOptions<HealthMonitorOptions> options, TimeProvider time,
+        ILogger<HealthProbeEngine> logger)
+    {
+        _probe = probe;
+        _scopes = scopes;
+        _system = system;
+        _store = store;
+        _startup = startup;
+        _scheduler = scheduler;
+        _options = options.Value.BCInstance;
+        _time = time;
+        _logger = logger;
+    }
+
+    private ProbeOptions Probes => _options.Probes;
+
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        _logger.LogInformation(
+            "Health probes: fast every {Fast}s (timeout {FastTimeout} ms), medium every {Medium}s, deep every {Deep}s while passing (timeout {DeepTimeout}s), stale after {Stale}s",
+            Probes.FastIntervalSeconds, Probes.FastTimeoutMs, Probes.MediumIntervalSeconds, Probes.DeepIntervalSeconds,
+            Probes.DeepTimeoutSeconds, Probes.StaleAfterSeconds);
+
+        return Task.WhenAll(
+            LoopAsync("fast", RunFastRoundAsync, () => Seconds(Probes.FastIntervalSeconds), stoppingToken),
+            LoopAsync("deep", RunDeepRoundAsync,
+                () => ProbeRules.NextDeepDelay(_store.Current.Deep, Seconds(Probes.DeepIntervalSeconds), Seconds(Probes.FastIntervalSeconds)),
+                stoppingToken),
+            LoopAsync("medium", RunMediumRoundAsync, () => Seconds(Probes.MediumIntervalSeconds), stoppingToken));
+    }
+
+    public async Task RunFastRoundAsync(CancellationToken cancellationToken)
+    {
+        var started = _time.GetTimestamp();
+        var result = await _probe.FastAsync(cancellationToken);
+        HealthMetrics.ProbeLatency.WithLabels("fast").Observe(_time.GetElapsedTime(started).TotalSeconds);
+
+        _store.Update(s => s with { Fast = result });
+        AfterRound();
+
+        HealthMetrics.SchedulerEnabled.Set(_scheduler.IsSchedulerEnabled switch { true => 1, false => 0, null => -1 });
+        HealthMetrics.SchedulerRestartPending.Set(_scheduler.RestartPending ? 1 : 0);
+    }
+
+    public async Task RunDeepRoundAsync(CancellationToken cancellationToken)
+    {
+        var started = _time.GetTimestamp();
+        var (outcome, latency, detail) = await _probe.DeepAsync(cancellationToken);
+        HealthMetrics.ProbeLatency.WithLabels("deep").Observe(_time.GetElapsedTime(started).TotalSeconds);
+
+        var previous = _store.Current.Deep;
+        var snapshot = _store.Update(s =>
+        {
+            var failures = outcome == DeepOutcome.Fail ? (s.Deep?.ConsecutiveFailures ?? 0) + 1 : 0;
+            return s with { Deep = new DeepResult(_time.GetUtcNow(), outcome, failures, latency, detail) };
+        });
+        HealthMetrics.DeepConsecutiveFailures.Set(snapshot.Deep!.ConsecutiveFailures);
+
+        if (outcome == DeepOutcome.PassUnverified && !_warnedUnverified)
+        {
+            _warnedUnverified = true;
+            _logger.LogWarning(
+                "Deep check got {Detail}: the monitor's account is not a BC user, so only 'BC answers' is verified, not 'BC serves requests' " +
+                "(an expired license would not be detected). Run the monitor under an account that is a BC user to enable it.", detail);
+        }
+        else if (previous?.Outcome != outcome)
+        {
+            _logger.Log(outcome == DeepOutcome.Fail ? LogLevel.Warning : LogLevel.Information, "Deep check: {Outcome} ({Detail})", outcome, detail);
+        }
+
+        AfterRound();
+    }
+
+    public async Task RunMediumRoundAsync(CancellationToken cancellationToken)
+    {
+        var started = _time.GetTimestamp();
+        SessionCounts counts;
+        using (var scope = _scopes.CreateScope())
+        {
+            counts = await scope.ServiceProvider.GetRequiredService<ISessionDataService>().GetSessionCountsAsync();
+        }
+        var cpu = await _system.GetCpuUsagePercentAsync();
+        var (available, total) = await _system.GetMemoryInfoAsync();
+        var memory = total > 0 ? Math.Round((double)(total - available) / total * 100, 1) : 0;
+        HealthMetrics.ProbeLatency.WithLabels("medium").Observe(_time.GetElapsedTime(started).TotalSeconds);
+
+        var now = _time.GetUtcNow();
+        _store.Update(s =>
+        {
+            var previous = s.Capacity;
+            var fromSql = counts.IsValid && counts.Source == "sql";
+            var latches = fromSql
+                ? HealthEvaluator.NextLatches(previous?.Latches ?? CapacityLatches.None, counts, _options.Thresholds, Probes.RecoveryMarginPercent)
+                : previous?.Latches ?? CapacityLatches.None;
+            return s with
+            {
+                Capacity = new CapacityResult(
+                    now,
+                    counts.IsValid ? counts : previous?.Sessions,
+                    fromSql ? now : previous?.SqlCountsAt,
+                    fromSql ? null : counts.IsValid ? $"SQL counts unavailable, using {counts.Source}" : counts.ErrorMessage ?? "no session source available",
+                    cpu, memory, available, total, latches)
+            };
+        });
+
+        HealthMetrics.CpuPercent.Set(cpu);
+        HealthMetrics.MemoryPercent.Set(memory);
+        if (counts.IsValid)
+        {
+            HealthMetrics.SessionsWebClient.Set(counts.WebClient);
+            HealthMetrics.SessionsWebService.Set(counts.WebService);
+            HealthMetrics.SessionsBackground.Set(counts.Background);
+            HealthMetrics.SessionsTotal.Set(counts.Total);
+        }
+        AfterRound();
+    }
+
+    private void AfterRound()
+    {
+        var snapshot = _store.Current;
+        var now = _time.GetUtcNow();
+
+        if (snapshot.StartupComplete && !_startup.IsStartupComplete)
+        {
+            _startup.MarkStartupComplete();
+            _logger.LogInformation("Startup complete: first fast and deep probe results available");
+        }
+
+        var ready = HealthEvaluator.Ready(snapshot, now, _options);
+        HealthMetrics.Status.WithLabels("ready").Set(ready.GetHttpStatusCode() == 200 ? 1 : 0);
+        HealthMetrics.Status.WithLabels("client").Set(HealthEvaluator.Client(snapshot, now, _options).GetHttpStatusCode() == 200 ? 1 : 0);
+        HealthMetrics.Status.WithLabels("webservices").Set(HealthEvaluator.WebServices(snapshot, now, _options).GetHttpStatusCode() == 200 ? 1 : 0);
+        HealthMetrics.Status.WithLabels("aggregate").Set(HealthEvaluator.Aggregate(snapshot, now, _options).GetHttpStatusCode() == 200 ? 1 : 0);
+
+        var isReady = ready.GetHttpStatusCode() == 200;
+        if (snapshot.StartupComplete && _lastReady != isReady)
+        {
+            _lastReady = isReady;
+            _logger.Log(isReady ? LogLevel.Information : LogLevel.Warning,
+                "Node is now {State}: {Reason}", isReady ? "READY" : "NOT READY", ready.Checks["bc_health"].Message);
+        }
+    }
+
+    private async Task LoopAsync(string tier, Func<CancellationToken, Task> round, Func<TimeSpan> nextDelay, CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await round(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                // A failing round must not stop the loop; the staleness guard covers a loop that stops producing.
+                _logger.LogError(ex, "Health probe round failed ({Tier} tier)", tier);
+            }
+
+            try
+            {
+                await Task.Delay(nextDelay(), _time, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    private static TimeSpan Seconds(int value) => TimeSpan.FromSeconds(Math.Max(1, value));
+}

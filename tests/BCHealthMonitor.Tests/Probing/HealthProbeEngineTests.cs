@@ -1,0 +1,181 @@
+using BCHealthMonitor.Configuration;
+using BCHealthMonitor.Models;
+using BCHealthMonitor.Services;
+using BCHealthMonitor.Services.Probing;
+using BCHealthMonitor.Services.Scheduler;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace BCHealthMonitor.Tests.Probing;
+
+public class HealthProbeEngineTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    internal sealed class FakeProbe : IBcProbe
+    {
+        public int FastCalls;
+        public FastResult? NextFast;
+        public Queue<DeepOutcome> DeepOutcomes = new();
+        public TaskCompletionSource? BlockDeep;
+
+        public Task<FastResult> FastAsync(CancellationToken ct)
+        {
+            Interlocked.Increment(ref FastCalls);
+            return Task.FromResult(NextFast ?? new FastResult(DateTimeOffset.UtcNow, true, true, 3, "BC answers (HTTP 401)"));
+        }
+
+        public async Task<(DeepOutcome Outcome, long LatencyMs, string Detail)> DeepAsync(CancellationToken ct)
+        {
+            if (BlockDeep is { } block)
+            {
+                await block.Task.WaitAsync(ct);
+            }
+            var outcome = DeepOutcomes.Count > 0 ? DeepOutcomes.Dequeue() : DeepOutcome.Pass;
+            return (outcome, 5, outcome == DeepOutcome.Fail ? "HTTP 400: Your program license has expired." : "HTTP 200");
+        }
+    }
+
+    private sealed class FakeSessions : ISessionDataService
+    {
+        public SessionCounts Next = SessionCounts.FromSql(10, 2, 1);
+        public Task<SessionCounts> GetSessionCountsAsync() => Task.FromResult(Next);
+        public Task<int?> CountOtherRunningNodesAsync() => Task.FromResult<int?>(0);
+    }
+
+    private sealed class FakeSystem : ISystemMetricsService
+    {
+        public Task<double> GetCpuUsagePercentAsync() => Task.FromResult(20.0);
+        public Task<double> GetMemoryUsagePercentAsync() => Task.FromResult(50.0);
+        public Task<(long AvailableMB, long TotalMB)> GetMemoryInfoAsync() => Task.FromResult((16000L, 32000L));
+    }
+
+    private sealed class FakeScheduler : ISchedulerControlService
+    {
+        public bool? IsSchedulerEnabled => true;
+        public bool RestartPending => false;
+        public Task<SchedulerState> GetStateAsync() => Task.FromResult(new SchedulerState());
+        public Task<SchedulerChangeResult> RequestChangeAsync(bool enable, TimeSpan? duration, string? confirmToken) => throw new NotSupportedException();
+        public Task ClearOverrideAsync() => Task.CompletedTask;
+    }
+
+    private static (HealthProbeEngine Engine, FakeProbe Probe, FakeSessions Sessions, HealthSnapshotStore Store, StartupStateService Startup) Create(
+        Action<ProbeOptions>? configure = null)
+    {
+        var options = new HealthMonitorOptions();
+        options.BCInstance.Thresholds.ClientSessions = new SessionThresholdOptions { Warning = 100, Max = 200 };
+        configure?.Invoke(options.BCInstance.Probes);
+        var probe = new FakeProbe();
+        var sessions = new FakeSessions();
+        var services = new ServiceCollection().AddScoped<ISessionDataService>(_ => sessions).BuildServiceProvider();
+        var store = new HealthSnapshotStore();
+        var startup = new StartupStateService();
+        var engine = new HealthProbeEngine(probe, services.GetRequiredService<IServiceScopeFactory>(), new FakeSystem(), store, startup,
+            new FakeScheduler(), Options.Create(options), TimeProvider.System, NullLogger<HealthProbeEngine>.Instance);
+        return (engine, probe, sessions, store, startup);
+    }
+
+    [Fact]
+    public async Task DeepFailures_AreCounted_AndResetByAPass()
+    {
+        var (engine, probe, _, store, _) = Create();
+        probe.DeepOutcomes = new Queue<DeepOutcome>([DeepOutcome.Fail, DeepOutcome.Fail, DeepOutcome.Pass]);
+
+        await engine.RunDeepRoundAsync(Ct);
+        Assert.Equal(1, store.Current.Deep!.ConsecutiveFailures);
+        await engine.RunDeepRoundAsync(Ct);
+        Assert.Equal(2, store.Current.Deep!.ConsecutiveFailures);
+        Assert.Contains("license has expired", store.Current.Deep.Detail);
+        await engine.RunDeepRoundAsync(Ct);
+        Assert.Equal(0, store.Current.Deep!.ConsecutiveFailures);
+    }
+
+    [Fact]
+    public async Task Startup_CompletesAfterFirstFastAndDeepResult()
+    {
+        var (engine, _, _, _, startup) = Create();
+
+        await engine.RunFastRoundAsync(Ct);
+        Assert.False(startup.IsStartupComplete);
+        await engine.RunDeepRoundAsync(Ct);
+        Assert.True(startup.IsStartupComplete);
+    }
+
+    [Fact]
+    public async Task Medium_SqlCounts_MoveLatches_FallbackKeepsThemAndLastSqlTime()
+    {
+        var (engine, _, sessions, store, _) = Create();
+
+        sessions.Next = SessionCounts.FromSql(210, 0, 0);
+        await engine.RunMediumRoundAsync(Ct);
+        var afterSql = store.Current.Capacity!;
+        Assert.True(afterSql.Latches.ClientOverMax);
+        Assert.NotNull(afterSql.SqlCountsAt);
+        Assert.Null(afterSql.SessionError);
+
+        // SQL down: the perf-counter fallback must not move the latches or refresh the SQL timestamp.
+        sessions.Next = SessionCounts.FromPerfCounter(5);
+        await engine.RunMediumRoundAsync(Ct);
+        var afterFallback = store.Current.Capacity!;
+        Assert.True(afterFallback.Latches.ClientOverMax);
+        Assert.Equal(afterSql.SqlCountsAt, afterFallback.SqlCountsAt);
+        Assert.Equal("perfcounter", afterFallback.Sessions!.Source);
+        Assert.Contains("SQL counts unavailable", afterFallback.SessionError);
+    }
+
+    [Fact]
+    public async Task Medium_NoSourceAtAll_KeepsLastGoodCounts()
+    {
+        var (engine, _, sessions, store, _) = Create();
+        await engine.RunMediumRoundAsync(Ct);
+
+        sessions.Next = SessionCounts.Empty("none", "All session data sources failed");
+        await engine.RunMediumRoundAsync(Ct);
+
+        Assert.Equal(10, store.Current.Capacity!.Sessions!.WebClient);
+        Assert.Equal("All session data sources failed", store.Current.Capacity.SessionError);
+    }
+
+    [Fact]
+    public async Task Tiers_AreIndependent_AHangingDeepCheckDoesNotStopTheFastTier()
+    {
+        var (engine, probe, _, store, _) = Create(p => { p.FastIntervalSeconds = 1; p.MediumIntervalSeconds = 60; });
+        probe.BlockDeep = new TaskCompletionSource();
+
+        await engine.StartAsync(Ct);
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2.5), Ct);
+            Assert.True(probe.FastCalls >= 2, $"fast rounds: {probe.FastCalls}");
+            Assert.Null(store.Current.Deep); // still hanging
+            Assert.NotNull(store.Current.Fast);
+        }
+        finally
+        {
+            probe.BlockDeep.TrySetResult();
+            await engine.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task RestartExecutorCheck_ProbesDirectly_NeverTrustsTheSnapshot()
+    {
+        // A pass from before a restart sits in the snapshot store; BC itself is still down.
+        var store = new HealthSnapshotStore();
+        store.Update(_ => new HealthSnapshot(
+            new FastResult(DateTimeOffset.UtcNow, true, true, 3, "old pass"),
+            new DeepResult(DateTimeOffset.UtcNow, DeepOutcome.Pass, 0, 5, "old pass"), null));
+        var probe = new FakeProbe { NextFast = new FastResult(DateTimeOffset.UtcNow, true, false, 3, "HTTP 503 from http.sys") };
+        var control = new BcServiceControl(Options.Create(new HealthMonitorOptions()), null!, null!, probe, null!,
+            NullLogger<BcServiceControl>.Instance);
+
+        Assert.False(await control.IsRespondingAsync(Ct));
+
+        probe.NextFast = null;                                 // BC answers again...
+        probe.DeepOutcomes.Enqueue(DeepOutcome.Fail);          // ...but cannot serve requests yet
+        Assert.False(await control.IsRespondingAsync(Ct));
+
+        Assert.True(await control.IsRespondingAsync(Ct));      // fresh pass
+    }
+}

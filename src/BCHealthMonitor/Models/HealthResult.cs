@@ -19,12 +19,25 @@ public class HealthResult
     [JsonPropertyName("cached")]
     public bool Cached { get; set; } = false;
 
+    /// <summary>IETF health-check style: pass (200), warn (200, degraded), fail (503).</summary>
+    [JsonPropertyName("health")]
+    public string Health => Status switch
+    {
+        HealthStatus.Healthy => "pass",
+        HealthStatus.Degraded => "warn",
+        _ => "fail"
+    };
+
+    /// <summary>Age of the fast-tier result this answer is based on (endpoints answer from background probes).</summary>
+    [JsonPropertyName("data_age_ms")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? DataAgeMs { get; set; }
+
+    /// <summary>200 = in rotation (healthy or degraded), 503 = out. Never 504: it means "gateway timeout".</summary>
     public int GetHttpStatusCode() => Status switch
     {
         HealthStatus.Healthy => 200,
         HealthStatus.Degraded => 200,
-        HealthStatus.Unhealthy => 503,
-        HealthStatus.Unreachable => 504,
         _ => 503
     };
 }

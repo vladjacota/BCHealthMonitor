@@ -68,32 +68,27 @@ public class BCInstanceOptions
     public string BaseUrl { get; set; } = "http://localhost:7048/BC";
     
     /// <summary>
-    /// Endpoint to check BC availability. BC on-premise has no native /health endpoint.
-    /// Use OData metadata endpoint: /ODataV4/$metadata (always available, no auth needed)
+    /// Path (relative to BaseUrl) of the deep check: an authenticated request that proves BC serves requests.
+    /// Default /ODataV4/Company (light). /ODataV4/$metadata also works but costs ~0.4-1.4 s per call.
     /// </summary>
-    public string HealthEndpoint { get; set; } = "/ODataV4/$metadata";
-    
-    /// <summary>
-    /// Strategy for checking BC availability. Default: Auto (fallback chain)
-    /// </summary>
+    public string HealthEndpoint { get; set; } = "/ODataV4/Company";
+
+    /// <summary>No effect since 1.2.0 (probes are fixed tiers, see Probes and docs/HEALTH_PROBES.md).</summary>
     public HealthCheckStrategy Strategy { get; set; } = HealthCheckStrategy.Auto;
-    
-    /// <summary>
-    /// TCP port for connectivity check. Required for Tcp strategy, optional for Auto.
-    /// Common BC ports: 7046 (Client Services), 7047 (SOAP), 7048 (OData), 7049 (Developer)
-    /// </summary>
+
+    /// <summary>No effect since 1.2.0: a TCP connect is not instance-specific when instances share a port.</summary>
     public int? TcpPort { get; set; }
-    
+
     /// <summary>
-    /// Windows Service name. If empty, auto-discovers via Get-NAVServerInstance
-    /// or falls back to pattern: MicrosoftDynamicsNavServer$[Name]
+    /// Windows service name, with or without the MicrosoftDynamicsNavServer$ prefix. Empty = derived from Name.
     /// </summary>
     public string ServiceName { get; set; } = "";
-    
-    /// <summary>
-    /// Timeout in seconds for availability checks. Default: 5
-    /// </summary>
+
+    /// <summary>No effect since 1.2.0; see Probes for the per-tier timeouts.</summary>
     public int HealthCheckTimeoutSeconds { get; set; } = 5;
+
+    /// <summary>Background probe tiers, timeouts and capacity rules (docs/HEALTH_PROBES.md).</summary>
+    public ProbeOptions Probes { get; set; } = new();
     
     public string SqlConnectionString { get; set; } = "";
     public List<string> TenantDatabases { get; set; } = new();
