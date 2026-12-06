@@ -27,22 +27,19 @@ public class BCAvailabilityService : IBCAvailabilityService
     private readonly HttpClient _httpClient;
     private readonly string _instanceName;
     private readonly string _installationType;
-    private readonly IPowerShellRunner _powerShell;
-    
-    private string? _cachedServiceName;
-    private readonly SemaphoreSlim _serviceNameLock = new(1, 1);
-    
+    private readonly IBcInstanceInfo _instance;
+
     // BC Performance Counter category name
     private const string BCPerfCounterCategory = "Microsoft Dynamics 365 Business Central";
-    
+
     public BCAvailabilityService(
         ILogger<BCAvailabilityService> logger,
         IOptions<HealthMonitorOptions> options,
         IHttpClientFactory httpClientFactory,
-        IPowerShellRunner powerShell)
+        IBcInstanceInfo instance)
     {
         _logger = logger;
-        _powerShell = powerShell;
+        _instance = instance;
         _options = options.Value;
         _httpClient = httpClientFactory.CreateClient("BCApi");
         _instanceName = _options.BCInstance.Name;
@@ -316,9 +313,7 @@ public class BCAvailabilityService : IBCAvailabilityService
         }
         catch (InvalidOperationException ex)
         {
-            // Service not found - clear cache and let next call re-discover
-            _cachedServiceName = null;
-            
+            // Service not found (or not accessible)
             return new CheckResult
             {
                 Status = HealthStatus.Unreachable,
@@ -415,65 +410,8 @@ public class BCAvailabilityService : IBCAvailabilityService
     }
 
     /// <summary>
-    /// Get the Windows Service name, discovering it if necessary
+    /// The BC Windows service name: always MicrosoftDynamicsNavServer$&lt;instance&gt; (ServiceName is accepted with or
+    /// without the prefix). No PowerShell discovery: it needed admin rights and was slow.
     /// </summary>
-    public async Task<string> GetServiceNameAsync()
-    {
-        // Return cached value if available
-        if (!string.IsNullOrEmpty(_cachedServiceName))
-            return _cachedServiceName;
-
-        // Return configured value if specified
-        if (!string.IsNullOrEmpty(_options.BCInstance.ServiceName))
-        {
-            _cachedServiceName = _options.BCInstance.ServiceName;
-            return _cachedServiceName;
-        }
-
-        await _serviceNameLock.WaitAsync();
-        try
-        {
-            // Double-check after acquiring lock
-            if (!string.IsNullOrEmpty(_cachedServiceName))
-                return _cachedServiceName;
-
-            // Try to discover via PowerShell
-            var discovered = await DiscoverServiceNameViaPowerShellAsync();
-            if (!string.IsNullOrEmpty(discovered))
-            {
-                _cachedServiceName = discovered;
-                _logger.LogInformation("Discovered BC service name: {ServiceName}", _cachedServiceName);
-                return _cachedServiceName;
-            }
-
-            // Fallback to standard pattern
-            _cachedServiceName = $"MicrosoftDynamicsNavServer${_instanceName}";
-            _logger.LogInformation("Using fallback BC service name pattern: {ServiceName}", _cachedServiceName);
-            return _cachedServiceName;
-        }
-        finally
-        {
-            _serviceNameLock.Release();
-        }
-    }
-
-    private async Task<string?> DiscoverServiceNameViaPowerShellAsync()
-    {
-        var install = _options.BCInstance.Installation;
-        var adminToolPath = NavAdminScripts.ResolveAdminToolPath(install, out _);
-        var result = await _powerShell.RunAsync(
-            NavAdminScripts.DiscoverServiceName(install).Text,
-            NavAdminScripts.Parameters(install, _instanceName, adminToolPath),
-            TimeSpan.FromSeconds(30));
-
-        var serviceName = result.StdOut.Trim();
-        if (result.Success && serviceName.StartsWith("MicrosoftDynamicsNavServer$", StringComparison.OrdinalIgnoreCase))
-        {
-            return serviceName;
-        }
-
-        _logger.LogDebug("PowerShell service discovery gave no service name (exit {ExitCode}, timed out {TimedOut}); using fallback pattern",
-            result.ExitCode, result.TimedOut);
-        return null;
-    }
+    public Task<string> GetServiceNameAsync() => Task.FromResult(_instance.Get().ServiceName);
 }

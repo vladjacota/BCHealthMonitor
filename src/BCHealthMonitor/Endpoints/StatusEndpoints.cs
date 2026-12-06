@@ -169,7 +169,7 @@ public static class StatusEndpoints
 
         // Meta info
         sb.AppendLine($"    <div class=\"meta\">");
-        sb.AppendLine($"      Server: {health.ServerName} | Instance: {health.InstanceName} | Uptime: {health.Uptime} | Version: {health.Version}");
+        sb.AppendLine($"      Server: {health.ServerName} | Instance: {health.InstanceName} | Uptime: {health.Uptime} | BC: {health.BcVersion ?? "unknown"} | Monitor: {health.Version}");
         sb.AppendLine($"      <br>Page auto-refreshes every 10 seconds");
         sb.AppendLine($"    </div>");
 

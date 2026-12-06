@@ -26,6 +26,7 @@ public class HealthCheckService : IHealthCheckService
     private readonly IBCAvailabilityService _availabilityService;
     private readonly IStartupStateService _startupState;
     private readonly ICacheService _cache;
+    private readonly IBcInstanceInfo _instance;
     
     public bool IsStartupComplete => _startupState.IsStartupComplete;
 
@@ -48,8 +49,10 @@ public class HealthCheckService : IHealthCheckService
         ISchedulerControlService schedulerService,
         IBCAvailabilityService availabilityService,
         IStartupStateService startupState,
-        ICacheService cache)
+        ICacheService cache,
+        IBcInstanceInfo instance)
     {
+        _instance = instance;
         _logger = logger;
         _options = options.Value;
         _sessionService = sessionService;
@@ -316,7 +319,8 @@ public class HealthCheckService : IHealthCheckService
             InstanceName = _options.BCInstance.Name,
             ServerName = Environment.MachineName,
             Uptime = (DateTime.UtcNow - _startupState.StartTime).ToString(@"d\.hh\:mm\:ss"),
-            Version = GetType().Assembly.GetName().Version?.ToString() ?? "1.0.0"
+            Version = GetType().Assembly.GetName().Version?.ToString() ?? "1.0.0",
+            BcVersion = _instance.Get().Version?.ToString()
         };
 
         try

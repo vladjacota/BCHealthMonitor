@@ -118,6 +118,7 @@ try
     // Register services
     builder.Services.AddSingleton<ICacheService, CacheService>();
     builder.Services.AddSingleton<IPowerShellRunner, PowerShellRunner>();
+    builder.Services.AddSingleton<IBcInstanceInfo, BcInstanceInfo>();
     builder.Services.AddSingleton<SystemMetricsService>();
     builder.Services.AddSingleton<ISystemMetricsService>(sp => sp.GetRequiredService<SystemMetricsService>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<SystemMetricsService>());
@@ -143,6 +144,7 @@ try
     var options = app.Services.GetRequiredService<IOptions<HealthMonitorOptions>>().Value;
     Log.Information("BC Health Monitor starting on port {Port}", options.Server.Port);
     Log.Information("BC Instance: {Instance}", options.BCInstance.Name);
+    _ = app.Services.GetRequiredService<IBcInstanceInfo>().Get(); // logs service, BC version, server exe, admin tool
     Log.Information("Health Check Strategy: {Strategy}", options.BCInstance.Strategy);
     Log.Information("Startup delay: {Delay}s", options.Server.StartupDelaySeconds);
     Log.Information("Cache duration: {Cache}s", options.Server.CacheDurationSeconds);

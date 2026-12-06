@@ -1,6 +1,6 @@
 # 05 - Scheduler control that actually works
 
-**Status:** In review (PR #7)
+**Status:** Done (PR #7)
 
 ## Problem
 - `EnableTaskScheduler` is **not dynamically updatable** (Microsoft docs): `Set-NAVServerConfiguration` changes the

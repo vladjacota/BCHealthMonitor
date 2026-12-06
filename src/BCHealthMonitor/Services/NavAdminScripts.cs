@@ -15,7 +15,7 @@ public static class NavAdminScripts
     public static bool IsLSUpdateService(BCInstallationOptions install) =>
         install.Type.Equals("LSUpdateService", StringComparison.OrdinalIgnoreCase);
 
-    /// <param name="adminToolPath">Resolved NavAdminTool.ps1 path (Standard installs), see <see cref="ResolveAdminToolPath"/>.</param>
+    /// <param name="adminToolPath">NavAdminTool.ps1 of this instance (Standard installs), see <see cref="BcInstallation"/>.</param>
     public static Dictionary<string, string> Parameters(
         BCInstallationOptions install, string instance, string adminToolPath, string? value = null)
     {
@@ -32,40 +32,6 @@ public static class NavAdminScripts
         return parameters;
     }
 
-    public const string StandardInstallRoot = @"C:\Program Files\Microsoft Dynamics 365 Business Central";
-
-    /// <summary>
-    /// NavAdminTool.ps1 for Standard installs: explicit AdminToolPath, else the configured Version folder, else the
-    /// newest version folder (then <paramref name="autoDetectedVersion"/> is set). Known limitation, fixed in
-    /// docs/plan step 08: the newest folder is not necessarily the monitored instance's version.
-    /// </summary>
-    public static string ResolveAdminToolPath(BCInstallationOptions install, out string? autoDetectedVersion)
-    {
-        autoDetectedVersion = null;
-        if (!string.IsNullOrEmpty(install.AdminToolPath))
-        {
-            return install.AdminToolPath;
-        }
-
-        var version = install.Version;
-        if (string.IsNullOrEmpty(version) && Directory.Exists(StandardInstallRoot))
-        {
-            version = Directory.GetDirectories(StandardInstallRoot)
-                .Select(Path.GetFileName)
-                .Where(n => int.TryParse(n, out _))
-                .OrderByDescending(n => int.Parse(n!))
-                .FirstOrDefault();
-            autoDetectedVersion = version;
-        }
-
-        return Path.Combine(StandardInstallRoot, string.IsNullOrEmpty(version) ? "240" : version, "Service", "NavAdminTool.ps1");
-    }
-
-    public static NavAdminScript GetSchedulerState(BCInstallationOptions install) => new(Prelude(install) + """
-        $config = Get-NAVServerConfiguration -ServerInstance $env:BCHM_Instance -KeyName 'EnableTaskScheduler'
-        $config.Value
-        """);
-
     /// <summary>
     /// Writes the settings file only. -ApplyTo All/Memory fails for EnableTaskScheduler ("Setting EnableTaskScheduler
     /// does not support dynamic updating", seen in all 19 failed writes of the 1.1.0 production logs); the value
@@ -73,11 +39,6 @@ public static class NavAdminScripts
     /// </summary>
     public static NavAdminScript SetSchedulerState(BCInstallationOptions install) => new(Prelude(install) + """
         Set-NAVServerConfiguration -ServerInstance $env:BCHM_Instance -KeyName 'EnableTaskScheduler' -KeyValue $env:BCHM_Value -ApplyTo ConfigFile -Force
-        """);
-
-    public static NavAdminScript DiscoverServiceName(BCInstallationOptions install) => new(Prelude(install) + """
-        $instance = Get-NAVServerInstance $env:BCHM_Instance
-        $instance.ServerInstance
         """);
 
     private static string Prelude(BCInstallationOptions install) => IsLSUpdateService(install)

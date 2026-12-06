@@ -195,14 +195,14 @@ BC on-premise has **no native `/health` endpoint**. The service supports multipl
   - `7047` - SOAP Web Services  
   - `7048` - OData Web Services
   - `7049` - Developer Services
-- **ServiceName**: Windows Service name. If empty, auto-discovers via `Get-NAVServerInstance` or falls back to pattern `MicrosoftDynamicsNavServer$<Name>`
+- **ServiceName**: Windows service name, with or without the `MicrosoftDynamicsNavServer$` prefix. If empty, `MicrosoftDynamicsNavServer$<Name>`
 
 ### BC Installation Types
 
 ```json
 "Installation": {
   "Type": "Standard",
-  "Version": "240",
+  "Version": "",
   "AdminToolPath": "",
   "GocModulePath": ""
 }
@@ -213,8 +213,13 @@ BC on-premise has **no native `/health` endpoint**. The service supports multipl
 | `Standard` | Standard BC installation with NavAdminTool.ps1 |
 | `LSUpdateService` | LS Update Service installation with GoCurrentServer module |
 
-- **Version**: BC version folder name (e.g., "240", "250"). Auto-detected if empty.
-- **AdminToolPath**: Custom path to NavAdminTool.ps1. Uses default if empty.
+- **The instance itself is the source of truth:** the monitor reads the service's registry entry (no admin rights) and
+  uses that instance's own `Microsoft.Dynamics.Nav.Server.exe` folder. Its file version is shown as `bc_version` on
+  `/health/details` and the status page, and logged at startup.
+- **AdminToolPath**: NavAdminTool.ps1 to use (Standard only). If empty: the one next to the instance's own server exe.
+- **Version**: only a fallback when NavAdminTool.ps1 is not next to the server exe: the version folder under
+  `C:\Program Files\Microsoft Dynamics 365 Business Central` (e.g. "250"). The monitor never guesses the newest
+  installed version (1.1.0 did, and failed with "27.0 tool vs 28.0 instance").
 - **GocModulePath**: Path to GoCurrentServer module for LSUpdateService installations.
 
 ### Configuration Notes
