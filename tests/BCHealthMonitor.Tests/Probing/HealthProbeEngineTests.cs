@@ -4,6 +4,7 @@ using BCHealthMonitor.Services;
 using BCHealthMonitor.Services.Probing;
 using BCHealthMonitor.Services.Scheduler;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -67,8 +68,35 @@ public class HealthProbeEngineTests
 
     private static FakeScheduler LastScheduler = new();
 
+    /// <summary>Runs a hook just before an update reaches the real store: forces a specific interleaving of the tiers.</summary>
+    private sealed class HookStore(HealthSnapshotStore inner) : IHealthSnapshotStore
+    {
+        public Func<Task>? BeforeNextUpdate;
+        public HealthSnapshot Current => inner.Current;
+        public HealthSnapshot Update(Func<HealthSnapshot, HealthSnapshot> change)
+        {
+            if (Interlocked.Exchange(ref BeforeNextUpdate, null) is { } hook)
+            {
+                hook().GetAwaiter().GetResult();
+            }
+            return inner.Update(change);
+        }
+    }
+
+    private sealed class ListLogger : ILogger<HealthProbeEngine>
+    {
+        public readonly List<(LogLevel Level, string Message)> Entries = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (Entries) Entries.Add((logLevel, formatter(state, exception)));
+        }
+    }
+
     private static (HealthProbeEngine Engine, FakeProbe Probe, FakeSessions Sessions, HealthSnapshotStore Store, StartupStateService Startup) Create(
-        Action<ProbeOptions>? configure = null)
+        Action<ProbeOptions>? configure = null, Func<HealthSnapshotStore, IHealthSnapshotStore>? wrapStore = null,
+        ILogger<HealthProbeEngine>? logger = null)
     {
         var options = new HealthMonitorOptions();
         options.BCInstance.Thresholds.ClientSessions = new SessionThresholdOptions { Warning = 100, Max = 200 };
@@ -80,8 +108,9 @@ public class HealthProbeEngineTests
         var startup = new StartupStateService();
         var scheduler = new FakeScheduler();
         LastScheduler = scheduler;
-        var engine = new HealthProbeEngine(probe, services.GetRequiredService<IServiceScopeFactory>(), new FakeSystem(), store, startup,
-            scheduler, new DrainState(), Options.Create(options), TimeProvider.System, NullLogger<HealthProbeEngine>.Instance);
+        var engine = new HealthProbeEngine(probe, services.GetRequiredService<IServiceScopeFactory>(), new FakeSystem(),
+            wrapStore?.Invoke(store) ?? store, startup, scheduler, new DrainState(), Options.Create(options), TimeProvider.System,
+            logger ?? NullLogger<HealthProbeEngine>.Instance);
         return (engine, probe, sessions, store, startup);
     }
 
@@ -147,6 +176,42 @@ public class HealthProbeEngineTests
         await deep;
 
         Assert.Null(store.Current.Deep);
+    }
+
+    [Fact]
+    public async Task StopBetweenGenerationCheckAndPublish_DoesNotRepublishTheOldPass()
+    {
+        // Copilot review on PR #9: the stop lands after the generation check but before the deep result is stored.
+        HookStore? hooked = null;
+        var (engine, probe, _, store, _) = Create(wrapStore: s => hooked = new HookStore(s));
+        await engine.RunFastRoundAsync(Ct);
+
+        hooked!.BeforeNextUpdate = () =>
+        {
+            probe.NextFast = new FastResult(DateTimeOffset.UtcNow, false, false, 0, "Service is Stopped");
+            return engine.RunFastRoundAsync(Ct);
+        };
+        await engine.RunDeepRoundAsync(Ct);
+
+        Assert.False(store.Current.Fast!.ServiceRunning);
+        Assert.Null(store.Current.Deep);
+    }
+
+    [Fact]
+    public async Task StableDowntime_LogsTheStoppedServiceOnce()
+    {
+        // Copilot review on PR #9: each stopped fast round clears Deep, which made every deep round log again.
+        var logger = new ListLogger();
+        var (engine, probe, _, _, _) = Create(logger: logger);
+        probe.NextFast = new FastResult(DateTimeOffset.UtcNow, false, false, 0, "Service is Stopped");
+
+        for (var i = 0; i < 5; i++)
+        {
+            await engine.RunFastRoundAsync(Ct);
+            await engine.RunDeepRoundAsync(Ct);
+        }
+
+        Assert.Single(logger.Entries, e => e.Message.StartsWith("Deep check"));
     }
 
     [Fact]
