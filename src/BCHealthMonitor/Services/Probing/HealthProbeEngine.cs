@@ -23,8 +23,6 @@ public sealed class HealthProbeEngine : BackgroundService
     private readonly ILogger<HealthProbeEngine> _logger;
     private readonly object _roundGate = new();
     private bool? _lastReady;
-    /// <summary>Incremented whenever the fast tier sees the service not running: deep results from before are void.</summary>
-    private int _serviceGeneration;
     private bool _warnedUnverified;
     /// <summary>Deep outcome last considered for logging (deep loop only).</summary>
     private (DeepOutcome Outcome, string Detail)? _lastLoggedDeep;
@@ -81,16 +79,13 @@ public sealed class HealthProbeEngine : BackgroundService
         var raw = await _probe.FastAsync(cancellationToken);
         HealthMetrics.ProbeLatency.WithLabels("fast").Observe(_time.GetElapsedTime(started).TotalSeconds);
 
-        if (!raw.ServiceRunning)
-        {
-            // A restarted service must prove itself again: drop the deep result of the previous service lifetime.
-            Interlocked.Increment(ref _serviceGeneration);
-        }
-
+        // A stopped service voids the deep result of its lifetime: a restarted service must prove itself again. The
+        // generation moves in the same atomic update, so no deep round can see "running" with the new generation.
         _store.Update(s => s with
         {
             Fast = ProbeRules.ApplyTimeoutTolerance(raw, s.Fast, Probes.FastTimeoutsBeforeDown),
-            Deep = raw.ServiceRunning ? s.Deep : null
+            Deep = raw.ServiceRunning ? s.Deep : null,
+            ServiceGeneration = raw.ServiceRunning ? s.ServiceGeneration : s.ServiceGeneration + 1
         });
         AfterRound();
     }
@@ -98,19 +93,21 @@ public sealed class HealthProbeEngine : BackgroundService
     public async Task RunDeepRoundAsync(CancellationToken cancellationToken)
     {
         var started = _time.GetTimestamp();
-        var generation = Volatile.Read(ref _serviceGeneration);
+        // Generation and service state from one snapshot (see HealthSnapshot.ServiceGeneration).
+        var before = _store.Current;
+        var generation = before.ServiceGeneration;
         // No point waiting for a timeout when the fast tier already knows the service is down.
-        var (outcome, latency, detail) = _store.Current.Fast is { ServiceRunning: false } fast
+        var (outcome, latency, detail) = before.Fast is { ServiceRunning: false } fast
             ? (DeepOutcome.Fail, 0L, fast.Detail)
             : await _probe.DeepAsync(cancellationToken);
         HealthMetrics.ProbeLatency.WithLabels("deep").Observe(_time.GetElapsedTime(started).TotalSeconds);
 
-        // The generation is checked inside the store's lock: the fast tier increments it before its own update, so a
-        // stop either lands before this check (result discarded) or its update runs after ours (and clears Deep).
+        // Checked inside the store's lock: a stop published after our capture changed the generation (result discarded);
+        // a stop published after this update clears Deep itself.
         var discarded = false;
         var snapshot = _store.Update(s =>
         {
-            if (generation != Volatile.Read(ref _serviceGeneration))
+            if (s.ServiceGeneration != generation)
             {
                 discarded = true;
                 return s;
