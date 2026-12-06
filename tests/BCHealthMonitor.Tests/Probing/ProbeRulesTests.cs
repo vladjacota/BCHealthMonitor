@@ -40,6 +40,16 @@ public class ProbeRulesTests
         Assert.Equal(expected, ProbeRules.IsTenantProblem(detail));
     }
 
+    [Theory]
+    // Real BC answers seen while NMD-DEV-TST was mounting its tenant after a restart (2026-12-06)
+    [InlineData("The tenant 'master' is not accessible.  CorrelationId:  e829aa59-fd3f-4592-82ab-7666f8b3220c.", "The tenant 'master' is not accessible.")]
+    [InlineData("The tenant 'master' is not accessible.  CorrelationId:  a37bb7b7-0ff5-44d3-b517-509bc94f4016.", "The tenant 'master' is not accessible.")]
+    [InlineData("Your program license has expired.", "Your program license has expired.")]
+    public void CorrelationId_IsStripped_SoRepeatedFailuresCompareEqual(string message, string expected)
+    {
+        Assert.Equal(expected, ProbeRules.WithoutCorrelationId(message));
+    }
+
     private static FastResult Fast(bool answers, bool timedOut = false, int timeouts = 0) =>
         new(DateTimeOffset.UtcNow, true, answers, 3, timedOut ? "No answer from BC: timed out after 1000 ms" : "BC answers (HTTP 401)", timedOut, timeouts);
 

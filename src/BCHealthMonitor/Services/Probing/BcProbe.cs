@@ -129,6 +129,7 @@ public sealed class BcProbe : IBcProbe
         }
 
         text = string.Join(' ', text.Split((char[])['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries)).Trim();
+        text = ProbeRules.WithoutCorrelationId(text);
         return text.Length > 160 ? text[..160] : text;
     }
 }

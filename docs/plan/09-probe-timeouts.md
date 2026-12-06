@@ -1,6 +1,6 @@
 # 09 - Fast, truthful probes for HAProxy and NetScaler
 
-**Status:** In review (branch `feature/fast-probes`) - one live check pending: stop a running instance
+**Status:** In review (PR #9)
 
 Analysis, measurements and sources: **`docs/HEALTH_PROBES.md`**. Owner decisions (2026-12-06): tiered design and
 targets approved; deep check = authenticated `Company` request every 30 s; target load balancers HAProxy and
@@ -89,4 +89,17 @@ to 1.2.0"; tenant problems logged as an error naming `Probes:Tenant`; legacy `$m
 `Company`), HTTPS (no `localhost` rewrite; TLS reason shown; `AcceptAnyServerCertificate`), fast-tier timeout
 tolerance (`FastTimeoutsBeforeDown` = 2; definitive answers count at once), serialized READY/NOT READY logging.
 
-Pending: "BC stopped -> 503 within <= 3 s of the stop" needs stopping a running instance (owner's OK).
+**Live stop/start test (2026-12-06, NMD-DEV-TST, owner's OK, `sc stop` / `sc start`):**
+
+| Time | Event |
+|--|--|
+| 14:30:20.614 | service StopPending |
+| 14:30:22.730 | `/health/ready` 503 "Service ... is Stopped": **2.1 s** after the stop began (target <= 3 s) |
+| 14:31:06.151 | service Running, but BC answers "HTTP 503: The tenant 'master' is not accessible" (still mounting): **not ready** |
+| 14:32:20.381 | first deep-check pass -> READY (74 s after "Running") |
+
+Found and fixed: each BC error carries a new CorrelationId, so the "log on change" check logged 35 warnings in
+70 s; the CorrelationId is now stripped.
+
+Also observed: the laptop was suspended for ~9.5 min; on wake the first answer was 503 "Health data is stale (571 s
+old)" and the node was ready again 1.7 s later (staleness guard working as designed).

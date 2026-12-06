@@ -29,6 +29,13 @@ public static class ProbeRules
         Combine(baseUrl, DeepPath(healthEndpoint), tenant);
 
     /// <summary>A BC answer that means the configured tenant is wrong (multitenant instance, Probes:Tenant).</summary>
+    /// <summary>
+    /// BC error text without its per-request CorrelationId, so repeated identical failures compare equal (logged once,
+    /// not every 2 s; seen live: 35 warnings in 70 s while a tenant was mounting).
+    /// </summary>
+    public static string WithoutCorrelationId(string message) =>
+        System.Text.RegularExpressions.Regex.Replace(message, @"\s*CorrelationId:\s*[0-9a-fA-F-]+\.?", "").Trim();
+
     public static bool IsTenantProblem(string detail) =>
         detail.Contains("tenant", StringComparison.OrdinalIgnoreCase) &&
         (detail.Contains("not mounted", StringComparison.OrdinalIgnoreCase) ||
