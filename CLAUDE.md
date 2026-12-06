@@ -18,6 +18,7 @@ It can also turn the BC task scheduler on/off around business hours.
 - `docs/plan/` - the improvement roadmap; **read `docs/plan/README.md` before starting work**
 - `docs/HEALTH_PROBES.md` - load-balancer probe practices, measured check costs and the speed targets
   (target load balancers: HAProxy and NetScaler)
+- `docs/STATUS_PAGE.md` - status page spike: speed vs the other monitors, what to show and what to cut
 
 ## Commands
 
