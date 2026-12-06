@@ -36,6 +36,19 @@ public static class HealthEvaluator
             return Fail(fast.Detail, fast.LatencyMs);
         }
 
+        if (snapshot.Deep is not { } current)
+        {
+            // Startup gating, also for the metrics (the endpoints additionally answer "Starting").
+            return Fail("Waiting for the first deep check (authenticated request)", fast.LatencyMs);
+        }
+
+        var deepAge = now - current.At;
+        if (deepAge > DeepMaxAge(probes))
+        {
+            // The deep loop stopped producing results (e.g. repeated exceptions): an old pass is no evidence.
+            return Fail($"Deep check result is stale ({deepAge.TotalSeconds:0} s old): the deep probe loop is not completing", fast.LatencyMs);
+        }
+
         if (snapshot.Deep is { Outcome: DeepOutcome.Fail, EverPassed: false } neverPassed)
         {
             // Startup gating: one tolerated failure is for a BC that was serving; this one never has.
@@ -55,6 +68,10 @@ public static class HealthEvaluator
         };
         return new CheckResult { Status = HealthStatus.Healthy, Message = message, LatencyMs = fast.LatencyMs, Source = "probe" };
     }
+
+    /// <summary>Two deep intervals plus the timeout: one late or failed round is tolerated, a stopped loop is not.</summary>
+    public static TimeSpan DeepMaxAge(ProbeOptions probes) =>
+        TimeSpan.FromSeconds(2 * Math.Max(1, probes.DeepIntervalSeconds) + Math.Max(1, probes.DeepTimeoutSeconds));
 
     public static CheckResult Cpu(CapacityResult? capacity, ThresholdOptions thresholds) =>
         Resource(capacity?.CpuPercent, thresholds.Cpu);

@@ -30,6 +30,40 @@ public static class ProbeRules
 
     /// <summary>A BC answer that means the configured tenant is wrong (multitenant instance, Probes:Tenant).</summary>
     /// <summary>
+    /// Short reason from a BC error body, e.g. <c>{ "error": { "code": "...", "message": "Your program license has
+    /// expired." } }</c>. Never throws: any other JSON shape or non-JSON text falls back to the raw body.
+    /// </summary>
+    public static string? ExtractBcErrorMessage(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return null;
+        }
+
+        var text = body;
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(body);
+            if (json.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                json.RootElement.TryGetProperty("error", out var error) &&
+                error.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                error.TryGetProperty("message", out var message) &&
+                message.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                text = message.GetString() ?? body;
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // not JSON: keep the raw text
+        }
+
+        text = string.Join(' ', text.Split((char[])['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries)).Trim();
+        text = WithoutCorrelationId(text);
+        return text.Length > 160 ? text[..160] : text;
+    }
+
+    /// <summary>
     /// BC error text without its per-request CorrelationId, so repeated identical failures compare equal (logged once,
     /// not every 2 s; seen live: 35 warnings in 70 s while a tenant was mounting).
     /// </summary>
@@ -89,7 +123,8 @@ public static class ProbeRules
             return false;
         }
 
-        var margin = Math.Max(1, t * Math.Max(0, marginPercent) / 100);
+        // At least 1, but always below the threshold so an empty node can come back (threshold 1 -> margin 0).
+        var margin = Math.Min(Math.Max(1, t * Math.Max(0, marginPercent) / 100), t - 1);
         return currentlyOut ? value >= t - margin : value >= t;
     }
 

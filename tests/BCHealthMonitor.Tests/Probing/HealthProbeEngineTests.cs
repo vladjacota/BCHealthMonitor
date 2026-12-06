@@ -53,12 +53,19 @@ public class HealthProbeEngineTests
 
     private sealed class FakeScheduler : ISchedulerControlService
     {
+        public int StateReads;
         public bool? IsSchedulerEnabled => true;
         public bool RestartPending => false;
-        public Task<SchedulerState> GetStateAsync() => Task.FromResult(new SchedulerState());
+        public Task<SchedulerState> GetStateAsync()
+        {
+            Interlocked.Increment(ref StateReads);
+            return Task.FromResult(new SchedulerState { Configured = true, Effective = true });
+        }
         public Task<SchedulerChangeResult> RequestChangeAsync(bool enable, TimeSpan? duration, string? confirmToken) => throw new NotSupportedException();
         public Task ClearOverrideAsync() => Task.CompletedTask;
     }
+
+    private static FakeScheduler LastScheduler = new();
 
     private static (HealthProbeEngine Engine, FakeProbe Probe, FakeSessions Sessions, HealthSnapshotStore Store, StartupStateService Startup) Create(
         Action<ProbeOptions>? configure = null)
@@ -71,8 +78,10 @@ public class HealthProbeEngineTests
         var services = new ServiceCollection().AddScoped<ISessionDataService>(_ => sessions).BuildServiceProvider();
         var store = new HealthSnapshotStore();
         var startup = new StartupStateService();
+        var scheduler = new FakeScheduler();
+        LastScheduler = scheduler;
         var engine = new HealthProbeEngine(probe, services.GetRequiredService<IServiceScopeFactory>(), new FakeSystem(), store, startup,
-            new FakeScheduler(), Options.Create(options), TimeProvider.System, NullLogger<HealthProbeEngine>.Instance);
+            scheduler, new DrainState(), Options.Create(options), TimeProvider.System, NullLogger<HealthProbeEngine>.Instance);
         return (engine, probe, sessions, store, startup);
     }
 
@@ -104,6 +113,50 @@ public class HealthProbeEngineTests
         Assert.Equal(DeepOutcome.Fail, store.Current.Deep!.Outcome);
         Assert.Contains("Stopped", store.Current.Deep.Detail);
         Assert.True(startup.IsStartupComplete); // a stopped instance doesn't delay startup
+    }
+
+    [Fact]
+    public async Task ServiceStop_ClearsTheDeepPass_ARestartedServiceMustPassAgain()
+    {
+        var (engine, probe, _, store, _) = Create();
+        await engine.RunFastRoundAsync(Ct);
+        await engine.RunDeepRoundAsync(Ct);
+        Assert.Equal(DeepOutcome.Pass, store.Current.Deep!.Outcome);
+
+        probe.NextFast = new FastResult(DateTimeOffset.UtcNow, false, false, 0, "Service is Stopped");
+        await engine.RunFastRoundAsync(Ct);
+        Assert.Null(store.Current.Deep);
+
+        probe.NextFast = null; // restarted; BC answers anonymously (401) but no deep pass yet
+        await engine.RunFastRoundAsync(Ct);
+        var ready = HealthEvaluator.Ready(store.Current, DateTimeOffset.UtcNow, new BCInstanceOptions());
+        Assert.Equal(503, ready.GetHttpStatusCode());
+    }
+
+    [Fact]
+    public async Task DeepResultInFlightAcrossAStop_IsDiscarded()
+    {
+        var (engine, probe, _, store, _) = Create();
+        await engine.RunFastRoundAsync(Ct);
+        probe.BlockDeep = new TaskCompletionSource();
+
+        var deep = engine.RunDeepRoundAsync(Ct);                          // request sent to the old service
+        probe.NextFast = new FastResult(DateTimeOffset.UtcNow, false, false, 0, "Service is Stopped");
+        await engine.RunFastRoundAsync(Ct);                               // service stops meanwhile
+        probe.BlockDeep.SetResult();                                      // old request completes late with a pass
+        await deep;
+
+        Assert.Null(store.Current.Deep);
+    }
+
+    [Fact]
+    public async Task Medium_RefreshesSchedulerState_ForTheGauges()
+    {
+        var (engine, _, _, _, _) = Create();
+
+        await engine.RunMediumRoundAsync(Ct);
+
+        Assert.Equal(1, LastScheduler.StateReads);
     }
 
     [Fact]

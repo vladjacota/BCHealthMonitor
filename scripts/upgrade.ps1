@@ -85,11 +85,16 @@ if ($service.Status -ne "Running") {
 # Since 1.2.0 readiness really checks BC (no "service running" fallback), so a configuration mismatch
 # (BaseUrl, Probes:Tenant for multitenant instances, HTTPS certificate) shows up here. Upgrade one node at a time.
 $port = 5080
+$probeHost = "127.0.0.1"
 if (Test-Path $settingsPath) {
     $settings = Get-Content $settingsPath -Raw | ConvertFrom-Json
     if ($settings.Server.Port) { $port = $settings.Server.Port }
+    # Kestrel bound to one specific address does not answer on loopback: probe that address instead.
+    $bind = "$($settings.Server.BindAddress)".Trim()
+    if ($bind -and $bind -notin @("*", "any", "localhost")) { $probeHost = $bind }
 }
-$readyUrl = "http://127.0.0.1:$port/health/ready"
+if ($probeHost.Contains(":")) { $probeHost = "[$probeHost]" } # IPv6 literal
+$readyUrl = "http://$($probeHost):$port/health/ready"
 Write-Host "Waiting for $readyUrl (up to 90 s)..." -ForegroundColor Green
 $deadline = (Get-Date).AddSeconds(90)
 $last = $null

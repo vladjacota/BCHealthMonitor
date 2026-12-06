@@ -112,6 +112,27 @@ public class HealthEvaluatorTests
     }
 
     [Fact]
+    public void FastPass_NoDeepResultYet_NotReady()
+    {
+        // Keeps the metrics consistent with startup gating (the endpoint also says "Starting").
+        var ready = HealthEvaluator.Ready(new HealthSnapshot(Up(), null, null), Now, Options());
+
+        Assert.Equal(503, ready.GetHttpStatusCode());
+        Assert.Contains("first deep check", ready.Checks["bc_health"].Message);
+    }
+
+    [Fact]
+    public void DeepPassOlderThanItsBudget_NotReady()
+    {
+        // Deep loop stopped producing results (e.g. repeated exceptions): 2 x 30 s + 5 s = 65 s budget.
+        var old = new DeepResult(Now.AddSeconds(-66), DeepOutcome.Pass, 0, 10, "HTTP 200");
+        var withinBudget = old with { At = Now.AddSeconds(-64) };
+
+        Assert.Equal(503, HealthEvaluator.Ready(new HealthSnapshot(Up(), old, null), Now, Options()).GetHttpStatusCode());
+        Assert.Equal(200, HealthEvaluator.Ready(new HealthSnapshot(Up(), withinBudget, null), Now, Options()).GetHttpStatusCode());
+    }
+
+    [Fact]
     public void NoProbeYet_NotReady()
     {
         Assert.Equal(503, HealthEvaluator.Ready(HealthSnapshot.Empty, Now, Options()).GetHttpStatusCode());

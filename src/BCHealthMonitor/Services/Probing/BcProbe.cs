@@ -69,28 +69,42 @@ public sealed class BcProbe : IBcProbe
     public async Task<(DeepOutcome Outcome, long LatencyMs, string Detail)> DeepAsync(CancellationToken cancellationToken)
     {
         var url = ProbeRules.DeepUrl(_options.BaseUrl, _options.HealthEndpoint, _options.Probes.Tenant);
-        var (code, latency, error, _) = await GetAsync(AuthenticatedClient, url, TimeSpan.FromSeconds(_options.Probes.DeepTimeoutSeconds), cancellationToken);
+        var (code, latency, error, _) = await GetAsync(AuthenticatedClient, url, TimeSpan.FromSeconds(_options.Probes.DeepTimeoutSeconds), cancellationToken,
+            readErrorBody: true);
         var outcome = ProbeRules.ClassifyDeep(code);
         var detail = code is { } c ? $"HTTP {c}{(error != null ? $": {error}" : "")}" : $"No answer: {error}";
         return (outcome, latency, detail);
     }
 
-    private async Task<(int? Code, long LatencyMs, string? Error, bool TimedOut)> GetAsync(string clientName, Uri url, TimeSpan timeout, CancellationToken cancellationToken)
+    /// <param name="readErrorBody">
+    /// Deep check only. The fast check decides on the status code alone: waiting for a body could turn a definitive
+    /// 503/404 into a "timeout", which the timeout tolerance would then forgive.
+    /// </param>
+    private async Task<(int? Code, long LatencyMs, string? Error, bool TimedOut)> GetAsync(string clientName, Uri url, TimeSpan timeout,
+        CancellationToken cancellationToken, bool readErrorBody = false)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
         var sw = Stopwatch.StartNew();
+        int? code = null;
         try
         {
             using var response = await _http.CreateClient(clientName).GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            code = (int)response.StatusCode;
             string? reason = null;
-            if (!response.IsSuccessStatusCode && (int)response.StatusCode != 401)
+            if (readErrorBody && !response.IsSuccessStatusCode && code != 401)
             {
                 // BC puts the reason in the body (e.g. "Your program license has expired."); keep it short.
-                var body = await response.Content.ReadAsStringAsync(cts.Token);
-                reason = ExtractMessage(body);
+                try
+                {
+                    reason = ProbeRules.ExtractBcErrorMessage(await response.Content.ReadAsStringAsync(cts.Token));
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    reason = "(error body not received in time)"; // the status code still counts
+                }
             }
-            return ((int)response.StatusCode, sw.ElapsedMilliseconds, reason, false);
+            return (code, sw.ElapsedMilliseconds, reason, false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -107,29 +121,4 @@ public sealed class BcProbe : IBcProbe
         }
     }
 
-    private static string? ExtractMessage(string body)
-    {
-        if (string.IsNullOrWhiteSpace(body))
-        {
-            return null;
-        }
-
-        string text;
-        try
-        {
-            // BC: { "error": { "code": "...", "message": "Your program license has expired." } }
-            using var json = System.Text.Json.JsonDocument.Parse(body);
-            text = json.RootElement.TryGetProperty("error", out var error) && error.TryGetProperty("message", out var message)
-                ? message.GetString() ?? body
-                : body;
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            text = body;
-        }
-
-        text = string.Join(' ', text.Split((char[])['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries)).Trim();
-        text = ProbeRules.WithoutCorrelationId(text);
-        return text.Length > 160 ? text[..160] : text;
-    }
 }

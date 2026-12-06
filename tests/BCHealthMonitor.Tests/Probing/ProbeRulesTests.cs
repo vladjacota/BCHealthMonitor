@@ -152,6 +152,28 @@ public class ProbeRulesTests
     }
 
     [Fact]
+    public void Latch_ThresholdOne_EmptyNodeComesBack()
+    {
+        // Regression: margin 10 % of 1 -> at least 1 -> recovery boundary 0 kept even an empty node out.
+        Assert.True(ProbeRules.Latch(false, 1, 1, 10));
+        Assert.True(ProbeRules.Latch(true, 1, 1, 10));
+        Assert.False(ProbeRules.Latch(true, 0, 1, 10));
+        Assert.False(ProbeRules.Latch(true, 0, 2, 90)); // a large margin can't keep an empty node out either
+    }
+
+    [Theory]
+    [InlineData("{\"error\":{\"code\":\"Unknown\",\"message\":\"Your program license has expired.\"}}", "Your program license has expired.")]
+    [InlineData("{\"error\":{\"message\":{\"value\":\"failure\"}}}", "{\"error\":{\"message\":{\"value\":\"failure\"}}}")]
+    [InlineData("{\"error\":\"plain\"}", "{\"error\":\"plain\"}")]
+    [InlineData("[1,2]", "[1,2]")]
+    [InlineData("Service Unavailable", "Service Unavailable")]
+    [InlineData("", null)]
+    public void ExtractBcErrorMessage_NeverThrows_FallsBackToRawText(string body, string? expected)
+    {
+        Assert.Equal(expected, ProbeRules.ExtractBcErrorMessage(body));
+    }
+
+    [Fact]
     public void Latch_SmallThreshold_MarginAtLeastOne()
     {
         Assert.True(ProbeRules.Latch(false, 5, 5, 10));   // out at 5
