@@ -1,6 +1,6 @@
 # 09 - Fast, truthful probes for HAProxy and NetScaler
 
-**Status:** In review (PR #9)
+**Status:** Done (PR #9)
 
 Analysis, measurements and sources: **`docs/HEALTH_PROBES.md`**. Owner decisions (2026-12-06): tiered design and
 targets approved; deep check = authenticated `Company` request every 30 s; target load balancers HAProxy and

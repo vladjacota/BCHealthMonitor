@@ -24,6 +24,9 @@ public interface IBcInstanceInfo
 {
     /// <summary>Cached for a few minutes; an upgrade changes the service's ImagePath.</summary>
     BcInstallation Get();
+
+    /// <summary>The last value read, without refreshing it (no I/O); null before the first <see cref="Get"/>.</summary>
+    BcInstallation? Cached { get; }
 }
 
 /// <summary>
@@ -46,6 +49,9 @@ public sealed class BcInstanceInfo : IBcInstanceInfo
         _logger = logger;
     }
 
+    /// <summary>Lock-free: <see cref="Get"/> holds the lock while it reads the registry and the exe's version.</summary>
+    public BcInstallation? Cached => Volatile.Read(ref _cached);
+
     public BcInstallation Get()
     {
         lock (_gate)
@@ -56,7 +62,7 @@ public sealed class BcInstanceInfo : IBcInstanceInfo
             }
 
             var previous = _cached;
-            _cached = Read();
+            Volatile.Write(ref _cached, Read());
             _cachedAt = DateTime.UtcNow;
 
             if (previous == null || previous.Version != _cached.Version || previous.ExePath != _cached.ExePath)

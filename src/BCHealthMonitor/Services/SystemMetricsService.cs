@@ -20,7 +20,6 @@ public class SystemMetricsService : ISystemMetricsService, IHostedService, IDisp
 {
     private readonly ILogger<SystemMetricsService> _logger;
     private readonly PerformanceCounter? _cpuCounter;
-    private readonly PerformanceCounter? _memoryCounter;
     private readonly CancellationTokenSource _cts = new();
     private Task? _backgroundTask;
     private double _currentCpuPercent;
@@ -36,11 +35,7 @@ public class SystemMetricsService : ISystemMetricsService, IHostedService, IDisp
             try
             {
                 _cpuCounter = new PerformanceCounter("Processor", "% Processor Time", "_Total", true);
-                _memoryCounter = new PerformanceCounter("Memory", "Available MBytes", true);
-                
-                // Initial read to initialize counters
-                _cpuCounter.NextValue();
-                _memoryCounter.NextValue();
+                _cpuCounter.NextValue(); // the first read only initializes the counter
             }
             catch (Exception ex)
             {
@@ -141,71 +136,60 @@ public class SystemMetricsService : ISystemMetricsService, IHostedService, IDisp
 
     public Task<double> GetMemoryUsagePercentAsync()
     {
-        try
-        {
-            var (availableMB, totalMB) = GetMemoryInfoSync();
-            var usedMB = totalMB - availableMB;
-            var percentage = (double)usedMB / totalMB * 100;
-            return Task.FromResult(Math.Round(percentage, 1));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to calculate memory usage percentage");
-            return Task.FromResult(0.0);
-        }
+        var (availableMB, totalMB) = GetMemoryInfoSync();
+        return Task.FromResult(totalMB > 0 ? Math.Round((double)(totalMB - availableMB) / totalMB * 100, 1) : 0.0);
     }
 
-    public Task<(long AvailableMB, long TotalMB)> GetMemoryInfoAsync()
-    {
-        return Task.FromResult(GetMemoryInfoSync());
-    }
+    public Task<(long AvailableMB, long TotalMB)> GetMemoryInfoAsync() => Task.FromResult(GetMemoryInfoSync());
 
     private (long AvailableMB, long TotalMB) GetMemoryInfoSync()
     {
-        long availableMB = 0;
-        long totalMB = 0;
-
-        if (_memoryCounter != null)
+        if (ReadMachineMemory() is { } memory)
         {
-            try
-            {
-                availableMB = (long)_memoryCounter.NextValue();
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to read memory performance counter");
-            }
+            return memory;
         }
 
-        // Get total memory using GC info or WMI fallback
-        try
-        {
-            var gcMemoryInfo = GC.GetGCMemoryInfo();
-            totalMB = gcMemoryInfo.TotalAvailableMemoryBytes / (1024 * 1024);
-            
-            if (availableMB == 0)
-            {
-                // Estimate available from GC info
-                var usedBytes = Process.GetCurrentProcess().WorkingSet64;
-                availableMB = (gcMemoryInfo.TotalAvailableMemoryBytes - usedBytes) / (1024 * 1024);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to get total memory info");
-            // Fallback to a reasonable default
-            totalMB = 16384; // Assume 16GB if we can't determine
-        }
-
-        return (availableMB, totalMB);
+        // No estimate: 1.1.0 derived "available" from this process's working set, which is not machine memory.
+        _logger.LogWarning("Could not read machine memory (GlobalMemoryStatusEx failed)");
+        return (0, 0);
     }
+
+    /// <summary>Physical memory of the machine (one cheap system call, no performance counter); null if it fails.</summary>
+    public static (long AvailableMB, long TotalMB)? ReadMachineMemory()
+    {
+        var status = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+        if (!GlobalMemoryStatusEx(ref status) || status.TotalPhys == 0)
+        {
+            return null;
+        }
+
+        const ulong mb = 1024 * 1024;
+        return ((long)(status.AvailPhys / mb), (long)(status.TotalPhys / mb));
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryStatusEx
+    {
+        public uint Length;
+        public uint MemoryLoad;
+        public ulong TotalPhys;
+        public ulong AvailPhys;
+        public ulong TotalPageFile;
+        public ulong AvailPageFile;
+        public ulong TotalVirtual;
+        public ulong AvailVirtual;
+        public ulong AvailExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
 
     public void Dispose()
     {
         if (!_disposed)
         {
             _cpuCounter?.Dispose();
-            _memoryCounter?.Dispose();
             _disposed = true;
         }
     }

@@ -22,7 +22,14 @@ try
 {
     Log.Information("Starting BC Health Monitor");
 
-    var builder = WebApplication.CreateBuilder(args);
+    // appsettings.json next to the exe/DLL, wherever it is started from. The default (current directory) silently
+    // ignored the file when the DLL was run from the repo root ("dotnet src\...\BCHealthMonitor.dll"); as a Windows
+    // service the content root already is the exe's folder. An explicit --contentRoot (tests) still wins.
+    var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+    {
+        Args = args,
+        ContentRootPath = args.Any(a => a.StartsWith("--contentRoot", StringComparison.OrdinalIgnoreCase)) ? null : AppContext.BaseDirectory
+    });
 
     // Configure as Windows Service
     builder.Host.UseWindowsService(options =>
@@ -185,6 +192,9 @@ try
 
     // Root redirect to status page
     app.MapGet("/", () => Results.Redirect("/status"));
+
+    // First real request must not pay for cold code (status page target, docs/STATUS_PAGE.md)
+    WarmUp.Register(app);
 
     await app.RunAsync();
 }

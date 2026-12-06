@@ -20,6 +20,7 @@ public class SchedulerEndpointTests
         public bool? IsSchedulerEnabled => null;
         public bool RestartPending => false;
         public Task<SchedulerState> GetStateAsync() => Task.FromResult(new SchedulerState());
+        public SchedulerState GetCachedState() => new();
         public Task<SchedulerChangeResult> RequestChangeAsync(bool enable, TimeSpan? duration, string? confirmToken) => Task.FromResult(result);
         public Task ClearOverrideAsync() => Task.CompletedTask;
     }

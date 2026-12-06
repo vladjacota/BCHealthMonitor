@@ -31,7 +31,9 @@ BC Health Monitor enables load balancer integration and proactive monitoring for
 
 - **Monitoring**
   - `/metrics` - Prometheus-format metrics
-  - `/status` - Human-readable dashboard (auto-refresh)
+  - `/status` - status page for operators (auto-refresh 10 s): READY / NOT READY with the reason and data age,
+    web client and web services pool IN / OUT with the reason, session capacity, BC version and deep check,
+    scheduler, and only the checks that are not passing. Answers from memory (no I/O), ~2 KB, no JavaScript
   - Windows Event Log integration
   - File logging with rotation
 
@@ -152,11 +154,7 @@ Edit `appsettings.json`:
   },
   "Logging": {
     "EventLog": false,
-    "FilePath": "C:\\Logs\\BCHealthMonitor\\",
-    "ApplicationInsights": {
-      "Enabled": false,
-      "ConnectionString": ""
-    }
+    "FilePath": "C:\\Logs\\BCHealthMonitor\\"
   }
 }
 ```
@@ -404,7 +402,7 @@ AllowRestart is false" instead of changing anything, until you set `AllowRestart
 # Prometheus metrics
 GET http://localhost:5080/metrics
 
-# Status dashboard (HTML)
+# Status page (HTML)
 GET http://localhost:5080/status
 ```
 

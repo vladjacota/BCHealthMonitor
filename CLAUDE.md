@@ -9,15 +9,21 @@ It can also turn the BC task scheduler on/off around business hours.
 - `src/BCHealthMonitor/` - the service
   - `Program.cs` - host, Serilog, Kestrel, DI, endpoint mapping
   - `Configuration/HealthMonitorOptions.cs` - every setting (bound from `appsettings.json`)
-  - `Services/` - `HealthCheckService` (aggregates checks), `BCAvailabilityService` (HTTP/TCP/service/perf-counter
-    probes), `SessionDataService` (SQL -> BC API -> perf counter fallback), `SchedulerControlService` +
-    `SchedulerBackgroundService` (PowerShell NavAdminTool), `SystemMetricsService` (CPU/memory)
-  - `Endpoints/` - `/health*`, `/scheduler*`, `/metrics`, `/status`
+  - `Services/Probing/` - `HealthProbeEngine` (fast / medium / deep probe tiers in the background),
+    `HealthEvaluator` (pure rules), `EndpointAnswer` (the one decision shared by the load-balancer endpoints, the
+    status gauges and the status page)
+  - `Services/` - `HealthCheckService` (answers from the probe snapshot), `SessionDataService` (SQL -> BC API ->
+    perf counter fallback), `SchedulerControlService` + `SchedulerBackgroundService` (scheduler control with BC
+    restarts), `SystemMetricsService` (CPU/memory)
+  - `Endpoints/` - `/health*`, `/scheduler*`, `/metrics`, `/status` (`StatusPage` renders it). `/health*` and
+    `/status` do no I/O (memory only; keep it that way). `GET /scheduler` does read the settings file on purpose
+    (`GetStateAsync`, cached 5 s).
 - `tests/BCHealthMonitor.Tests/` - xUnit tests
 - `scripts/` - `install.ps1`, `upgrade.ps1`, `uninstall.ps1` (deployment on the BC server)
 - `docs/plan/` - the improvement roadmap; **read `docs/plan/README.md` before starting work**
 - `docs/HEALTH_PROBES.md` - load-balancer probe practices, measured check costs and the speed targets
   (target load balancers: HAProxy and NetScaler)
+- `docs/STATUS_PAGE.md` - status page spike: speed vs the other monitors, what to show and what to cut
 
 ## Commands
 

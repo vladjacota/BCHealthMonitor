@@ -243,15 +243,15 @@ public sealed class HealthProbeEngine : BackgroundService
             _logger.LogInformation("Startup complete: first fast and deep probe results available");
         }
 
-        var ready = HealthEvaluator.Ready(snapshot, now, _options);
-        // Same gating as the endpoints: while draining they answer 503, so the metric says "out" too.
-        var draining = _drain.IsDraining;
-        double InRotation(HealthResult r) => !draining && r.GetHttpStatusCode() == 200 ? 1 : 0;
-        HealthMetrics.Status.WithLabels("ready").Set(InRotation(ready));
-        HealthMetrics.Status.WithLabels("client").Set(InRotation(HealthEvaluator.Client(snapshot, now, _options)));
-        HealthMetrics.Status.WithLabels("webservices").Set(InRotation(HealthEvaluator.WebServices(snapshot, now, _options)));
-        HealthMetrics.Status.WithLabels("aggregate").Set(InRotation(HealthEvaluator.Aggregate(snapshot, now, _options)));
+        // The same decision as the endpoints (starting, draining, evaluator), so the gauges say what the LB sees.
+        EndpointAnswer Answer(LbEndpoint e) => EndpointAnswer.For(e, snapshot, now, _options, _startup.IsStartupComplete, _drain.Reason);
+        HealthMetrics.Status.WithLabels("ready").Set(Answer(LbEndpoint.Ready).InRotation ? 1 : 0);
+        HealthMetrics.Status.WithLabels("client").Set(Answer(LbEndpoint.Client).InRotation ? 1 : 0);
+        HealthMetrics.Status.WithLabels("webservices").Set(Answer(LbEndpoint.WebServices).InRotation ? 1 : 0);
+        HealthMetrics.Status.WithLabels("aggregate").Set(Answer(LbEndpoint.Aggregate).InRotation ? 1 : 0);
 
+        // Transitions of the BC readiness itself (draining is logged by the restart executor).
+        var ready = HealthEvaluator.Ready(snapshot, now, _options);
         var isReady = ready.GetHttpStatusCode() == 200;
         if (snapshot.StartupComplete && _lastReady != isReady)
         {

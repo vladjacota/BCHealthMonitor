@@ -246,25 +246,25 @@ public class BusinessHoursOptions
 
     public bool IsBusinessHours(DateTime utcNow)
     {
+        DateTime localTime;
         try
         {
-            var tz = TimeZoneInfo.FindSystemTimeZoneById(Timezone);
-            var localTime = TimeZoneInfo.ConvertTimeFromUtc(utcNow, tz);
-            var currentTime = TimeOnly.FromDateTime(localTime);
-            var currentDay = localTime.DayOfWeek.ToString()[..3];
-
-            if (!Days.Contains(currentDay, StringComparer.OrdinalIgnoreCase))
-                return false;
-
-            return currentTime >= StartTime && currentTime < EndTime;
+            localTime = TimeZoneInfo.ConvertTimeFromUtc(utcNow, TimeZoneInfo.FindSystemTimeZoneById(Timezone));
         }
-        catch
+        catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException)
         {
-            // Fallback to local time if timezone lookup fails
-            var localTime = utcNow.ToLocalTime();
-            var currentTime = TimeOnly.FromDateTime(localTime);
-            return currentTime >= StartTime && currentTime < EndTime;
+            // Unknown zone: the machine's local time (restarts are refused anyway, see TimezoneIsValid), same Days rule.
+            localTime = utcNow.ToLocalTime();
         }
+
+        var currentDay = localTime.DayOfWeek.ToString()[..3];
+        if (!Days.Contains(currentDay, StringComparer.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var currentTime = TimeOnly.FromDateTime(localTime);
+        return currentTime >= StartTime && currentTime < EndTime;
     }
 }
 
@@ -272,11 +272,4 @@ public class LoggingOptions
 {
     public bool EventLog { get; set; } = false;
     public string FilePath { get; set; } = @"C:\Logs\BCHealthMonitor\";
-    public ApplicationInsightsOptions ApplicationInsights { get; set; } = new();
-}
-
-public class ApplicationInsightsOptions
-{
-    public bool Enabled { get; set; } = false;
-    public string ConnectionString { get; set; } = "";
 }

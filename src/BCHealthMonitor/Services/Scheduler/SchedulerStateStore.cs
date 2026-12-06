@@ -30,10 +30,8 @@ public sealed class SchedulerStateStore : ISchedulerStateStore
         _current = Load();
     }
 
-    public PersistedSchedulerState Current
-    {
-        get { lock (_gate) { return _current; } }
-    }
+    /// <summary>Lock-free: the status page reads this on every request and must not wait for a file write.</summary>
+    public PersistedSchedulerState Current => Volatile.Read(ref _current);
 
     public PersistedSchedulerState Update(Func<PersistedSchedulerState, PersistedSchedulerState> change)
     {
@@ -42,7 +40,7 @@ public sealed class SchedulerStateStore : ISchedulerStateStore
             var next = change(_current);
             next = next with { Restarts = next.Restarts.OrderByDescending(r => r).Take(50).ToList() };
             Save(next);
-            _current = next;
+            Volatile.Write(ref _current, next);
             return next;
         }
     }

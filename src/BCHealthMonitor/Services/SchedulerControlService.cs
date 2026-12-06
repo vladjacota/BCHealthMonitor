@@ -9,7 +9,14 @@ namespace BCHealthMonitor.Services;
 
 public interface ISchedulerControlService
 {
+    /// <summary>Reads the settings file (cached 5 s) and the service start time (cached 60 s).</summary>
     Task<SchedulerState> GetStateAsync();
+
+    /// <summary>
+    /// No I/O: the same state from memory, with the setting last read by <see cref="GetStateAsync"/> (the medium probe
+    /// tier calls it every 5 s). For the status page and /health/details.
+    /// </summary>
+    SchedulerState GetCachedState();
 
     /// <summary>
     /// Manual change. If a BC restart is needed, the first call only returns a confirmation token (with the client
@@ -69,14 +76,23 @@ public class SchedulerControlService : ISchedulerControlService
     public async Task<SchedulerState> GetStateAsync()
     {
         var now = _time.GetUtcNow();
-        var setting = await ReadSettingCachedAsync(now);
+        var state = Compose(now, await ReadSettingCachedAsync(now));
+        _last = state;
+        return state;
+    }
+
+    public SchedulerState GetCachedState() =>
+        Compose(_time.GetUtcNow(), Volatile.Read(ref _settingCache)?.Setting ?? new SchedulerSetting(null, null, "Not read yet"));
+
+    private SchedulerState Compose(DateTimeOffset now, SchedulerSetting setting)
+    {
         var persisted = _store.Current;
         // Sessions are not read here (status calls must stay cheap); the plan reason may therefore say "unknown".
         var plan = SchedulerPlanner.PlanAutomatic(now, _options, persisted,
             new SchedulerObservation(setting.Configured, setting.Effective, ClientSessions: null, OtherRunningNodes: null));
         var activeOverride = persisted.Override is { } o && !o.IsExpired(now) ? o : null;
 
-        var state = new SchedulerState
+        return new SchedulerState
         {
             Enabled = setting.Effective ?? setting.Configured ?? false,
             Configured = setting.Configured,
@@ -109,8 +125,6 @@ public class SchedulerControlService : ISchedulerControlService
             LastOperationSuccess = persisted.Halted == null,
             LastError = persisted.Halted
         };
-        _last = state;
-        return state;
     }
 
     public async Task<SchedulerChangeResult> RequestChangeAsync(bool enable, TimeSpan? duration, string? confirmToken)
