@@ -1,6 +1,6 @@
 # 05 - Scheduler control that actually works
 
-**Status:** In review (PR #7, draft until one live restart test passes)
+**Status:** In review (PR #7)
 
 ## Problem
 - `EnableTaskScheduler` is **not dynamically updatable** (Microsoft docs): `Set-NAVServerConfiguration` changes the
@@ -78,4 +78,11 @@
   Endpoints: status code mapping, 503 Draining.
 - Live (NMD-DEV-TST, AllowRestart=false, non-admin): state read from `CustomSettings.config`; disable refused
   with the AllowRestart reason; enable (already on) recorded as override only.
-- **Not verified live: an actual restart.** Needs an elevated run against a test instance, with the owner's OK.
+- **Live restart test (2026-12-06, LSCentral28-2, owner's OK, elevated monitor, `AllowRestart=true`):**
+  - Non-elevated first attempt: 428 -> confirm -> 202 -> drain (503) -> write failed "access denied" -> **halted,
+    no restart, file untouched**, drain released after ~20 s. Failure path verified.
+  - Elevated: off: 428 -> 202 -> 503 Draining -> file `false` -> service StartPending -> Running -> 200 after 84 s;
+    configured = effective = `false` (verified via service start time), restart recorded.
+  - Back on the same way in 78 s; override cleared; instance restored (`true`, effective `true`).
+  - Follow-ups added: startup warning when `AllowRestart` is on without admin rights; PowerShell stderr logged
+    on a failed write.

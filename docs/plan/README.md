@@ -12,7 +12,7 @@ acceptance criteria, how to verify, and decisions that need the owner. A step fi
 | 02 | [Tests, CI, CLAUDE.md](02-tests-ci.md) | Done | #2 |
 | 03 | [Fix Client Type mapping](03-client-type-mapping.md) | Done | #3 |
 | 04 | [Per-node session counts](04-per-node-sessions.md) | Done | #4 |
-| 05 | [Scheduler control that actually works](05-scheduler-control.md) | In review (draft: live restart test pending) | #7 |
+| 05 | [Scheduler control that actually works](05-scheduler-control.md) | In review | #7 |
 | 06 | [Secure the control endpoints](06-endpoint-security.md) | Done | #6 |
 | 07 | [One robust PowerShell runner](07-powershell-runner.md) | Done | #5 |
 | 08 | [Version detection + ServiceName](08-version-servicename.md) | Todo | |

@@ -128,9 +128,11 @@ public sealed class BcServiceControl : IBcServiceControl
         }
 
         var firstError = result.StdErr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+        _logger.LogWarning("Set-NAVServerConfiguration failed (exit {ExitCode}, timed out {TimedOut}). stderr: {StdErr}",
+            result.ExitCode, result.TimedOut, result.StdErr.Trim());
         return result switch
         {
-            { AccessDenied: true } => ControlResult.Fail("access denied (the monitor's service account needs local admin rights)", accessDenied: true),
+            { AccessDenied: true } => ControlResult.Fail($"access denied (the monitor needs local admin rights): {firstError}", accessDenied: true),
             { TimedOut: true } => ControlResult.Fail($"Set-NAVServerConfiguration timed out after {PowerShellTimeout.TotalSeconds}s"),
             _ => ControlResult.Fail($"Set-NAVServerConfiguration failed (exit {result.ExitCode}): {firstError}")
         };

@@ -38,11 +38,23 @@ public class SchedulerBackgroundService : BackgroundService
         _time = time;
     }
 
+    private static bool IsElevated()
+    {
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _executor.RecoverAfterMonitorRestart();
 
         var control = _options.BCInstance.SchedulerControl;
+        if (control.AllowRestart && !IsElevated())
+        {
+            // Seen live: without admin rights the first restart only fails (and halts) at the write step.
+            _logger.LogWarning("SchedulerControl:AllowRestart is true, but the monitor is not running with administrator rights: " +
+                               "writing EnableTaskScheduler and restarting BC will fail with access denied");
+        }
         if (!control.Enabled)
         {
             _logger.LogInformation("Scheduler control is disabled in configuration");
