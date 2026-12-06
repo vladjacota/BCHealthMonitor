@@ -18,8 +18,8 @@ public interface IHealthCheckService
 
 /// <summary>
 /// Answers health requests from the latest background probe results (<see cref="HealthProbeEngine"/>).
-/// The load-balancer endpoints do no I/O at all; only /health/scheduler and /health/details add the (cached)
-/// scheduler state.
+/// No I/O at all: the scheduler state comes from memory (<see cref="ISchedulerControlService.GetCachedState"/>), kept
+/// fresh by the medium probe tier.
 /// </summary>
 public class HealthCheckService : IHealthCheckService
 {
@@ -62,11 +62,11 @@ public class HealthCheckService : IHealthCheckService
     public Task<HealthResult> CheckAggregateHealthAsync() =>
         Task.FromResult(HealthEvaluator.Aggregate(_store.Current, _time.GetUtcNow(), Bc));
 
-    public async Task<HealthResult> CheckSchedulerHealthAsync()
+    public Task<HealthResult> CheckSchedulerHealthAsync()
     {
         var snapshot = _store.Current;
         var now = _time.GetUtcNow();
-        var state = await _schedulerService.GetStateAsync();
+        var state = _schedulerService.GetCachedState();
 
         // Unchanged 1.1.0 semantics: "healthy" when the scheduler runs outside business hours.
         var schedulerCheck = new CheckResult
@@ -75,20 +75,20 @@ public class HealthCheckService : IHealthCheckService
             Message = state.Reason
         };
 
-        return HealthEvaluator.Compose(snapshot, now,
+        return Task.FromResult(HealthEvaluator.Compose(snapshot, now,
             ("bc_health", HealthEvaluator.Bc(snapshot, now, Bc.Probes)),
             ("cpu", HealthEvaluator.Cpu(snapshot.Capacity, Bc.Thresholds)),
             ("memory", HealthEvaluator.Memory(snapshot.Capacity, Bc.Thresholds)),
             ("scheduler", schedulerCheck),
-            ("total_sessions", HealthEvaluator.TotalSessions(snapshot.Capacity, Bc.Thresholds, now, Bc.Probes)));
+            ("total_sessions", HealthEvaluator.TotalSessions(snapshot.Capacity, Bc.Thresholds, now, Bc.Probes))));
     }
 
-    public async Task<DetailedHealthResult> GetDetailedHealthAsync()
+    public Task<DetailedHealthResult> GetDetailedHealthAsync()
     {
         var snapshot = _store.Current;
         var now = _time.GetUtcNow();
         var capacity = snapshot.Capacity;
-        var state = await _schedulerService.GetStateAsync();
+        var state = _schedulerService.GetCachedState();
 
         var result = new DetailedHealthResult
         {
@@ -97,8 +97,8 @@ public class HealthCheckService : IHealthCheckService
             InstanceName = Bc.Name,
             ServerName = Environment.MachineName,
             Uptime = (now.UtcDateTime - _startupState.StartTime).ToString(@"d\.hh\:mm\:ss"),
-            Version = GetType().Assembly.GetName().Version?.ToString() ?? "1.0.0",
-            BcVersion = _instance.Get().Version?.ToString(),
+            Version = MonitorVersion,
+            BcVersion = _instance.Cached?.Version?.ToString(),
             System = capacity == null ? null : new SystemDetails
             {
                 CpuPercent = capacity.CpuPercent,
@@ -145,6 +145,8 @@ public class HealthCheckService : IHealthCheckService
         result.Checks["total_sessions"] = HealthEvaluator.TotalSessions(capacity, Bc.Thresholds, now, Bc.Probes);
         result.Checks["scheduler"] = new CheckResult { Status = HealthStatus.Healthy, Message = state.Reason };
         result.Status = HealthEvaluator.Overall(result.Checks.Values);
-        return result;
+        return Task.FromResult(result);
     }
+
+    public static readonly string MonitorVersion = typeof(HealthCheckService).Assembly.GetName().Version?.ToString() ?? "unknown";
 }

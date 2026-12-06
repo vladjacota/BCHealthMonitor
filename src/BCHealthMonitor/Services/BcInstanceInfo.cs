@@ -24,6 +24,9 @@ public interface IBcInstanceInfo
 {
     /// <summary>Cached for a few minutes; an upgrade changes the service's ImagePath.</summary>
     BcInstallation Get();
+
+    /// <summary>The last value read, without refreshing it (no I/O); null before the first <see cref="Get"/>.</summary>
+    BcInstallation? Cached { get; }
 }
 
 /// <summary>
@@ -44,6 +47,11 @@ public sealed class BcInstanceInfo : IBcInstanceInfo
     {
         _options = options.Value;
         _logger = logger;
+    }
+
+    public BcInstallation? Cached
+    {
+        get { lock (_gate) { return _cached; } }
     }
 
     public BcInstallation Get()

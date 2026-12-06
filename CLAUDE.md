@@ -9,10 +9,14 @@ It can also turn the BC task scheduler on/off around business hours.
 - `src/BCHealthMonitor/` - the service
   - `Program.cs` - host, Serilog, Kestrel, DI, endpoint mapping
   - `Configuration/HealthMonitorOptions.cs` - every setting (bound from `appsettings.json`)
-  - `Services/` - `HealthCheckService` (aggregates checks), `BCAvailabilityService` (HTTP/TCP/service/perf-counter
-    probes), `SessionDataService` (SQL -> BC API -> perf counter fallback), `SchedulerControlService` +
-    `SchedulerBackgroundService` (PowerShell NavAdminTool), `SystemMetricsService` (CPU/memory)
-  - `Endpoints/` - `/health*`, `/scheduler*`, `/metrics`, `/status`
+  - `Services/Probing/` - `HealthProbeEngine` (fast / medium / deep probe tiers in the background),
+    `HealthEvaluator` (pure rules), `EndpointAnswer` (the one decision shared by the load-balancer endpoints, the
+    status gauges and the status page)
+  - `Services/` - `HealthCheckService` (answers from the probe snapshot), `SessionDataService` (SQL -> BC API ->
+    perf counter fallback), `SchedulerControlService` + `SchedulerBackgroundService` (scheduler control with BC
+    restarts), `SystemMetricsService` (CPU/memory)
+  - `Endpoints/` - `/health*`, `/scheduler*`, `/metrics`, `/status` (`StatusPage` renders it; no I/O on any
+    read endpoint: keep it that way)
 - `tests/BCHealthMonitor.Tests/` - xUnit tests
 - `scripts/` - `install.ps1`, `upgrade.ps1`, `uninstall.ps1` (deployment on the BC server)
 - `docs/plan/` - the improvement roadmap; **read `docs/plan/README.md` before starting work**

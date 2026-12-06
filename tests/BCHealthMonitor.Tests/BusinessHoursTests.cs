@@ -118,4 +118,18 @@ public class BusinessHoursTests
         Assert.Equal(new TimeOnly(8, 30), options.StartTime);
         Assert.Equal(new TimeOnly(17, 45), options.EndTime);
     }
+
+    [Fact]
+    public void UnknownTimezone_Fallback_StillHonoursDays()
+    {
+        // Step 10: the local-time fallback ignored Days. Machine-zone independent: no day is a business day, so the
+        // answer must be false at every hour of a whole week, whatever the machine's time zone.
+        var options = new BusinessHoursOptions { Start = "00:00", End = "23:59", Days = [], Timezone = "Not/AZone" };
+
+        for (var hour = 0; hour < 7 * 24; hour++)
+        {
+            var utc = new DateTime(2024, 1, 15, 0, 30, 0, DateTimeKind.Utc).AddHours(hour);
+            Assert.False(options.IsBusinessHours(utc), $"{utc:u}");
+        }
+    }
 }

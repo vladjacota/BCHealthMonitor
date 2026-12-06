@@ -57,6 +57,7 @@ public class HealthProbeEngineTests
         public int StateReads;
         public bool? IsSchedulerEnabled => true;
         public bool RestartPending => false;
+        public SchedulerState GetCachedState() => new() { Configured = true, Effective = true };
         public Task<SchedulerState> GetStateAsync()
         {
             Interlocked.Increment(ref StateReads);

@@ -80,3 +80,9 @@ fresh is the data**.
   warm p99 <= U-NMD-HealthCheck `/status` + 2 ms.
 - HTML <= 6 KB, no JavaScript, no external requests, every value HTML-encoded, `Cache-Control: no-store`.
 - Status always as text + color.
+
+## 5. Outcome (step 10)
+
+Implemented as specified; measurements and what changed are in `docs/plan/10-small-fixes.md` ("Results"). In short:
+no I/O on the page, warm-up at startup, server time <= 4.7 ms for every request including the first, warm p99
+0.7 ms against U-NMD-HealthCheck's 1.4 ms, 2.2 KB.

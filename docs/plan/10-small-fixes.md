@@ -1,6 +1,6 @@
 # 10 - Status page + small fixes
 
-**Status:** Todo (spike done 2026-12-06: `docs/STATUS_PAGE.md`)
+**Status:** In review (spike: `docs/STATUS_PAGE.md`)
 
 ## Status page (from the spike)
 - **Speed:** `/status` and `/health/details` do no I/O. The scheduler state they show comes from a snapshot the
@@ -29,3 +29,39 @@
 - Page <= 6 KB, no JavaScript, no external requests; a test asserts every dynamic value is HTML-encoded.
 - The page shows pool IN / OUT with the reason, and data age; the "Cut" items are gone.
 - Each small fix has a test where practical.
+
+## Results (2026-12-07)
+
+**What changed**
+- `/status`, `/health/details` and `/health/scheduler` do no I/O. The scheduler state comes from
+  `ISchedulerControlService.GetCachedState()` (the setting the medium probe tier reads every 5 s), the BC version from
+  `IBcInstanceInfo.Cached`.
+- One decision for "is this node in the pool": `EndpointAnswer.For` (starting, then draining, then the evaluator) is
+  used by the load-balancer endpoints, the `bc_health_status` gauges and the page, so the page can't disagree with
+  what HAProxy / NetScaler see.
+- New page (`Endpoints/StatusPage.cs`, pure): banner READY / NOT READY / STARTING / DRAINING + reason + data age;
+  web client and web services pool IN / OUT + reason; client and web service sessions vs Max (and "not enforced"
+  on fallback counts); BC version and deep check; scheduler (running value, "not verified" when unknown, should
+  be, restart pending, halted, in progress, reason); warnings only for what is not passing; footer. Everything in
+  the "Cut" list is gone. `Cache-Control: no-store`.
+- Warm-up: right after Kestrel listens, the monitor calls `/status`, `/health/details`, `/health/ready` and
+  `/metrics` 40 times each over loopback (tiered JIT optimizes a method after ~30 calls), logged as "Pages warmed
+  up ... in N ms" (1.1-1.6 s, in the background).
+- Small fixes: business-hours fallback (unknown time zone) now honours `Days`; memory comes from
+  `GlobalMemoryStatusEx` (machine memory; the 1.1.0 fallback used the monitor's own working set and a made-up
+  16 GB total); `Logging:ApplicationInsights` removed (unknown keys in installed configs are ignored).
+- Not done (optional, owner said to drop nice-to-haves): `Server:DetailsAccess`.
+
+**Measured (dev laptop, NMD-DEV-TST, same harness as the spike)**
+
+| | before (spike) | after |
+|--|--|--|
+| first `/status` after start, server time (curl, connect -> first byte) | 572 ms (total) | 2.3-4.7 ms |
+| 10 s cadence for 2 min, server time, max | 139 ms (WMI refresh) | 4.7 ms |
+| warm p99, `/status` | 6.7 ms | 0.7 ms (U-NMD-HealthCheck `/status`: 1.4-1.6 ms) |
+| page size | 5.8 KB | 2.2 KB (worst case in tests: < 6 KB) |
+
+Side by side at a 10 s cadence (fresh curl process per request), server time: U-NMD-HealthCheck 334 ms first, then
+0.9-5.5 ms; BCHealthMonitor 4.7 ms first, then 0.7-2.8 ms. Total time including the new TCP connection varies
+2-29 ms for **both** monitors on this laptop (loopback connect alone 2-21 ms): machine noise, not the page. A
+browser reuses its keep-alive connection across the 10 s refreshes.

@@ -16,8 +16,8 @@ acceptance criteria, how to verify, and decisions that need the owner. A step fi
 | 06 | [Secure the control endpoints](06-endpoint-security.md) | Done | #6 |
 | 07 | [One robust PowerShell runner](07-powershell-runner.md) | Done | #5 |
 | 08 | [Version detection + ServiceName](08-version-servicename.md) | Done | #8 |
-| 09 | [Fast, truthful probes (HAProxy, NetScaler)](09-probe-timeouts.md) | In review | #9 |
-| 10 | [Status page + small fixes](10-small-fixes.md) | Todo (spike done) | |
+| 09 | [Fast, truthful probes (HAProxy, NetScaler)](09-probe-timeouts.md) | Done | #9 |
+| 10 | [Status page + small fixes](10-small-fixes.md) | In review | |
 | 11 | [OpenTelemetry + built-in health checks](11-otel-healthchecks.md) | Todo | |
 | 12 | [MCP server](12-mcp-server.md) | Todo | |
 

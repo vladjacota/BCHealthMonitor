@@ -186,6 +186,9 @@ try
     // Root redirect to status page
     app.MapGet("/", () => Results.Redirect("/status"));
 
+    // First real request must not pay for cold code (status page target, docs/STATUS_PAGE.md)
+    WarmUp.Register(app);
+
     await app.RunAsync();
 }
 catch (Exception ex) when (ex is not HostAbortedException) // HostAbortedException: test host / EF tooling stop
