@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using BCHealthMonitor.Configuration;
 using BCHealthMonitor.Models;
+using BCHealthMonitor.Services.Scheduler;
 using Microsoft.Extensions.Options;
 
 namespace BCHealthMonitor.Services;
@@ -7,219 +10,187 @@ namespace BCHealthMonitor.Services;
 public interface ISchedulerControlService
 {
     Task<SchedulerState> GetStateAsync();
-    Task<bool> EnableAsync(TimeSpan? duration = null);
-    Task<bool> DisableAsync(TimeSpan? duration = null);
+
+    /// <summary>
+    /// Manual change. If a BC restart is needed, the first call only returns a confirmation token (with the client
+    /// session count); calling again with that token starts the restart immediately.
+    /// </summary>
+    Task<SchedulerChangeResult> RequestChangeAsync(bool enable, TimeSpan? duration, string? confirmToken);
+
+    /// <summary>Clears the manual override and a halt; automatic control resumes.</summary>
     Task ClearOverrideAsync();
-    bool IsSchedulerEnabled { get; }
+
+    /// <summary>Best known scheduler value; null if unknown.</summary>
+    bool? IsSchedulerEnabled { get; }
+
+    /// <summary>A BC restart is needed to reach the desired scheduler state (from the last state read).</summary>
+    bool RestartPending { get; }
 }
 
 public class SchedulerControlService : ISchedulerControlService
 {
-    private readonly ILogger<SchedulerControlService> _logger;
-    private readonly HealthMonitorOptions _options;
-    private readonly string _instanceName;
-    private readonly string _installationType;
-    
-    private SchedulerOverride? _currentOverride;
-    private bool _lastKnownState = true;
-    private DateTime _lastStateCheck = DateTime.MinValue;
-    private readonly TimeSpan _stateCacheDuration = TimeSpan.FromSeconds(30);
-    private readonly SemaphoreSlim _lock = new(1, 1);
-    private readonly IPowerShellRunner _powerShell;
-    private static readonly TimeSpan PowerShellTimeout = TimeSpan.FromSeconds(60);
+    private sealed record PendingConfirmation(string Token, bool Enable, TimeSpan? Duration, DateTimeOffset Expires);
 
-    public bool IsSchedulerEnabled => _lastKnownState;
+    private readonly ILogger<SchedulerControlService> _logger;
+    private readonly SchedulerControlOptions _options;
+    private readonly IBcServiceControl _bc;
+    private readonly ISchedulerStateStore _store;
+    private readonly RestartExecutor _executor;
+    private readonly IDrainState _drain;
+    private readonly TimeProvider _time;
+    private readonly SchedulerLoopStatus _loopStatus;
+    private readonly object _pendingGate = new();
+    private PendingConfirmation? _pending;
+    private volatile SchedulerState? _last;
 
     public SchedulerControlService(
         ILogger<SchedulerControlService> logger,
         IOptions<HealthMonitorOptions> options,
-        IPowerShellRunner powerShell)
+        IBcServiceControl bc,
+        ISchedulerStateStore store,
+        RestartExecutor executor,
+        IDrainState drain,
+        TimeProvider time,
+        SchedulerLoopStatus loopStatus)
     {
+        _loopStatus = loopStatus;
         _logger = logger;
-        _powerShell = powerShell;
-        _options = options.Value;
-        _instanceName = _options.BCInstance.Name;
-        _installationType = _options.BCInstance.Installation.Type;
-        
-        _logger.LogInformation("Scheduler control initialized for instance '{Instance}' using {InstallationType} installation",
-            _instanceName, _installationType);
+        _options = options.Value.BCInstance.SchedulerControl;
+        _bc = bc;
+        _store = store;
+        _executor = executor;
+        _drain = drain;
+        _time = time;
     }
+
+    public bool? IsSchedulerEnabled => _last is { } s ? (s.Effective ?? s.Configured) : null;
+    public bool RestartPending => _last?.RestartPending ?? false;
 
     public async Task<SchedulerState> GetStateAsync()
     {
-        await _lock.WaitAsync();
-        try
+        var now = _time.GetUtcNow();
+        var setting = await _bc.ReadSettingAsync(CancellationToken.None);
+        var persisted = _store.Current;
+        // Sessions are not read here (status calls must stay cheap); the plan reason may therefore say "unknown".
+        var plan = SchedulerPlanner.PlanAutomatic(now, _options, persisted,
+            new SchedulerObservation(setting.Configured, setting.Effective, ClientSessions: null, OtherRunningNodes: null));
+        var activeOverride = persisted.Override is { } o && !o.IsExpired(now) ? o : null;
+
+        var state = new SchedulerState
         {
-            // Check if override has expired
-            if (_currentOverride?.IsExpired == true)
+            Enabled = setting.Effective ?? setting.Configured ?? false,
+            Configured = setting.Configured,
+            Effective = setting.Effective,
+            Desired = plan.Desired,
+            RestartPending = plan.Kind != PlanKind.Nothing && setting.Configured != null,
+            IsBusinessHours = _options.BusinessHours.IsBusinessHours(now.UtcDateTime),
+            ControlEnabled = _options.Enabled,
+            AllowRestart = _options.AllowRestart,
+            OverrideActive = activeOverride != null,
+            OverrideExpires = activeOverride?.ExpiresUtc?.UtcDateTime,
+            OverrideType = activeOverride switch
             {
-                _logger.LogInformation("Scheduler override expired, reverting to business hours logic");
-                _currentOverride = null;
-            }
-
-            var isBusinessHours = _options.BCInstance.SchedulerControl.BusinessHours.IsBusinessHours(DateTime.UtcNow);
-            var enabled = await GetCurrentSchedulerStateAsync();
-
-            var state = new SchedulerState
-            {
-                Enabled = enabled,
-                IsBusinessHours = isBusinessHours,
-                OverrideActive = _currentOverride != null,
-                OverrideExpires = _currentOverride?.ExpiresAt,
-                OverrideType = _currentOverride != null 
-                    ? (_currentOverride.Enable 
-                        ? (_currentOverride.Duration.HasValue ? SchedulerOverrideType.TemporaryEnable : SchedulerOverrideType.ManualEnable)
-                        : (_currentOverride.Duration.HasValue ? SchedulerOverrideType.TemporaryDisable : SchedulerOverrideType.ManualDisable))
-                    : null,
-                LastChecked = DateTime.UtcNow
-            };
-
-            // Determine reason
-            if (_currentOverride != null)
-            {
-                state.Reason = _currentOverride.Enable 
-                    ? "Manual override: enabled" 
-                    : "Manual override: disabled";
-            }
-            else if (isBusinessHours)
-            {
-                state.Reason = "Business hours: scheduler disabled";
-            }
-            else
-            {
-                state.Reason = "Off hours: scheduler enabled";
-            }
-
-            return state;
-        }
-        finally
-        {
-            _lock.Release();
-        }
+                null => null,
+                { Enable: true, ExpiresUtc: null } => SchedulerOverrideType.ManualEnable,
+                { Enable: true } => SchedulerOverrideType.TemporaryEnable,
+                { ExpiresUtc: null } => SchedulerOverrideType.ManualDisable,
+                _ => SchedulerOverrideType.TemporaryDisable
+            },
+            Reason = _executor.CurrentOperation
+                     ?? (persisted.Halted is { } h ? $"Halted: {h}. Check BC, then clear with DELETE /scheduler/override" : null)
+                     ?? (activeOverride != null ? $"Manual override ({(activeOverride.Enable ? "on" : "off")}): " : "")
+                        + (_options.Enabled && _loopStatus.LastReason is { } loopReason ? loopReason : plan.Reason),
+            Halted = persisted.Halted,
+            Operation = _executor.CurrentOperation ?? _drain.Reason,
+            RestartsLast24h = persisted.RestartsInLast24h(now),
+            LastRestart = persisted.Restarts.Count > 0 ? persisted.Restarts.Max().UtcDateTime : null,
+            SettingDetail = setting.Detail,
+            LastChecked = now.UtcDateTime,
+            LastOperationSuccess = persisted.Halted == null,
+            LastError = persisted.Halted
+        };
+        _last = state;
+        return state;
     }
 
-    public async Task<bool> EnableAsync(TimeSpan? duration = null)
+    public async Task<SchedulerChangeResult> RequestChangeAsync(bool enable, TimeSpan? duration, string? confirmToken)
     {
-        await _lock.WaitAsync();
-        try
-        {
-            _logger.LogInformation("Enabling scheduler{Duration}", 
-                duration.HasValue ? $" for {duration.Value}" : " (permanent override)");
+        var now = _time.GetUtcNow();
+        var onOff = enable ? "on" : "off";
+        var observed = await _bc.ObserveAsync(CancellationToken.None);
+        var plan = SchedulerPlanner.PlanManual(now, _options, _store.Current, observed, enable);
 
-            var success = await SetSchedulerStateAsync(true);
-            
-            if (success)
+        switch (plan.Kind)
+        {
+            case PlanKind.Nothing:
+                SetOverride(enable, duration, now);
+                _logger.LogInformation("Scheduler override {OnOff} recorded; no BC restart needed ({Reason})", onOff, plan.Reason);
+                return new(SchedulerChangeOutcome.Applied, $"Override recorded; no BC restart needed. {plan.Reason}");
+
+            case PlanKind.Blocked:
+                return new(SchedulerChangeOutcome.Rejected, plan.Reason);
+        }
+
+        if (string.IsNullOrEmpty(confirmToken))
+        {
+            var pending = new PendingConfirmation(
+                Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant(),
+                enable, duration, now.AddMinutes(Math.Max(1, _options.ConfirmationMinutes)));
+            lock (_pendingGate) { _pending = pending; }
+
+            var sessions = observed.ClientSessions?.ToString() ?? "an unknown number of";
+            return new(SchedulerChangeOutcome.ConfirmationRequired,
+                $"Turning the scheduler {onOff} needs a BC service restart now. {sessions} client sessions will be " +
+                $"disconnected. Repeat the same request with ?confirm={pending.Token} before {pending.Expires:HH:mm:ss} UTC to restart.",
+                pending.Token, pending.Expires.UtcDateTime, observed.ClientSessions);
+        }
+
+        PendingConfirmation? confirmed;
+        lock (_pendingGate)
+        {
+            confirmed = _pending is { } p && p.Enable == enable && p.Expires > now && TokenMatches(p.Token, confirmToken) ? p : null;
+            if (confirmed != null)
             {
-                _currentOverride = new SchedulerOverride
-                {
-                    Enable = true,
-                    Duration = duration
-                };
+                _pending = null;
             }
-
-            return success;
         }
-        finally
+
+        if (confirmed == null)
         {
-            _lock.Release();
+            return new(SchedulerChangeOutcome.Rejected,
+                "Invalid or expired confirmation token (or it was issued for the other action). Request a new one.");
         }
-    }
 
-    public async Task<bool> DisableAsync(TimeSpan? duration = null)
-    {
-        await _lock.WaitAsync();
-        try
+        // Record the override first so the automatic loop does not work against the manual change.
+        SetOverride(enable, confirmed.Duration, now);
+        _logger.LogWarning("Confirmed manual scheduler change to {OnOff}: restarting BC now", onOff);
+        _ = Task.Run(async () =>
         {
-            _logger.LogInformation("Disabling scheduler{Duration}", 
-                duration.HasValue ? $" for {duration.Value}" : " (permanent override)");
-
-            var success = await SetSchedulerStateAsync(false);
-            
-            if (success)
+            try
             {
-                _currentOverride = new SchedulerOverride
-                {
-                    Enable = false,
-                    Duration = duration
-                };
+                var result = await _executor.ExecuteAsync(enable, plan.WriteNeeded, enforceSessionLimit: false, "manual", CancellationToken.None);
+                _logger.LogInformation("Manual BC restart finished: {Outcome} - {Message}", result.Outcome, result.Message);
             }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Manual BC restart failed unexpectedly");
+            }
+        });
 
-            return success;
-        }
-        finally
-        {
-            _lock.Release();
-        }
+        return new(SchedulerChangeOutcome.Started,
+            $"BC restart started to turn the scheduler {onOff}. Follow progress with GET /scheduler.");
     }
 
     public Task ClearOverrideAsync()
     {
-        _logger.LogInformation("Clearing scheduler override");
-        _currentOverride = null;
+        _logger.LogInformation("Clearing scheduler override and halt state");
+        _store.Update(s => s with { Override = null, Halted = null });
         return Task.CompletedTask;
     }
 
-    private async Task<bool> GetCurrentSchedulerStateAsync()
-    {
-        // Return cached state if still valid (avoids expensive PowerShell calls)
-        if (DateTime.UtcNow - _lastStateCheck < _stateCacheDuration)
-        {
-            _logger.LogDebug("Using cached scheduler state: {State}", _lastKnownState);
-            return _lastKnownState;
-        }
+    private void SetOverride(bool enable, TimeSpan? duration, DateTimeOffset now) =>
+        _store.Update(s => s with { Override = new PersistedOverride(enable, now, duration is { } d ? now + d : null) });
 
-        var result = await RunNavAdminAsync(NavAdminScripts.GetSchedulerState(_options.BCInstance.Installation));
-        if (!result.Success)
-        {
-            _logger.LogWarning("Failed to get scheduler state from BC ({Reason}), using last known state: {State}",
-                Describe(result), _lastKnownState);
-            return _lastKnownState;
-        }
-
-        _lastKnownState = result.StdOut.Trim().Equals("true", StringComparison.OrdinalIgnoreCase);
-        _lastStateCheck = DateTime.UtcNow;
-        return _lastKnownState;
-    }
-
-    private async Task<bool> SetSchedulerStateAsync(bool enabled)
-    {
-        var result = await RunNavAdminAsync(
-            NavAdminScripts.SetSchedulerState(_options.BCInstance.Installation),
-            value: enabled ? "true" : "false");
-
-        if (!result.Success)
-        {
-            _logger.LogError("Failed to set scheduler state to {Enabled} ({Reason})", enabled, Describe(result));
-            return false;
-        }
-
-        _lastKnownState = enabled;
-        _lastStateCheck = DateTime.UtcNow; // Update cache timestamp
-        _logger.LogInformation("Scheduler state changed to: {Enabled}", enabled);
-        return true;
-    }
-
-    private Task<PowerShellResult> RunNavAdminAsync(NavAdminScript script, string? value = null)
-    {
-        var adminToolPath = NavAdminScripts.ResolveAdminToolPath(_options.BCInstance.Installation, out var detected);
-        if (detected != null && !NavAdminScripts.IsLSUpdateService(_options.BCInstance.Installation))
-        {
-            _logger.LogDebug("Auto-detected BC version: {Version}", detected);
-        }
-
-        return _powerShell.RunAsync(
-            script.Text,
-            NavAdminScripts.Parameters(_options.BCInstance.Installation, _instanceName, adminToolPath, value),
-            PowerShellTimeout);
-    }
-
-    private static string Describe(PowerShellResult result) => result switch
-    {
-        { TimedOut: true } => "timed out",
-        { AccessDenied: true } => "access denied: the service account needs local admin rights for NAV management cmdlets",
-        _ => $"exit code {result.ExitCode}: {FirstLine(result.StdErr)}"
-    };
-
-    private static string FirstLine(string text) =>
-        text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
+    private static bool TokenMatches(string expected, string presented) =>
+        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(presented));
 }

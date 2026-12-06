@@ -111,6 +111,17 @@ public class SessionDetails
 
 public class SchedulerDetails
 {
+    [JsonPropertyName("restart_pending")]
+    public bool RestartPending { get; set; }
+
+    [JsonPropertyName("halted")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Halted { get; set; }
+
+    [JsonPropertyName("operation")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Operation { get; set; }
+
     [JsonPropertyName("enabled")]
     public bool Enabled { get; set; }
 

@@ -1,6 +1,6 @@
 # 05 - Scheduler control that actually works
 
-**Status:** Todo (decided 2026-12-05: option A, planned restart)
+**Status:** In review (PR #7)
 
 ## Problem
 - `EnableTaskScheduler` is **not dynamically updatable** (Microsoft docs): `Set-NAVServerConfiguration` changes the
@@ -39,14 +39,17 @@
    `CustomSettings.config` write time with the NST process start time.
 6. **Permissions:** access denied is a terminal state (no retry storm; production logged 1,695 warnings), shown on
    `/status`. Check which account `install.ps1` uses and that it may stop/start the NST.
-7. **Farms:** document that per-node windows must not overlap; refuse to restart while another node of the same
-   instance is not running (`[Server Instance]`, step 04).
+7. **Farms:** automatic restarts are **not farm-safe yet** (all nodes share the boundaries; the
+   `RequiredOtherRunningNodes` check races). Documented: enable `AllowRestart` on one node at a time. Follow-up:
+   per-node offset or a lease (e.g. a SQL app lock) so only one node restarts at a time.
 8. **Loop guards:** max restarts per day; persisted "restart in progress" record so a monitor restart mid-operation
    cannot restart BC twice; if BC does not come back within a timeout, stop automatic control, report Unhealthy,
    no retry.
-9. **Manual overrides (owner to confirm):** under option A, `POST /scheduler/enable|disable` cannot take effect
-   immediately. Either it records the desired state for the next window, or (with API key) it schedules an
-   immediate drained restart.
+9. **Manual overrides (owner decision 2026-12-05): warn, confirm, restart immediately.** A `POST
+   /scheduler/enable|disable` (API key) does not change anything; it answers that a BC restart is needed, with the
+   current client session count and a short-lived confirmation token bound to that action. Repeating the request with
+   the token restarts immediately (no waiting for sessions): drain -> write -> restart -> wait until BC answers ->
+   undrain. The loop guards (rule 8) and the farm check (rule 7) still apply.
 10. **Tests:** pure reconciler with a fake controller and `FakeTimeProvider`: missed window, sessions never drain,
     BC never returns, access denied, monitor restart mid-operation, override expiry, DST change in Europe/Bucharest.
 
@@ -58,3 +61,28 @@
 ## Acceptance criteria
 - Tests for the reconcile logic using a fake controller (no PowerShell).
 - Live check on DEV-VLD only with owner approval.
+
+## Result (2026-12-05, branch `feature/scheduler-restart`)
+- `Services/Scheduler/`: `SchedulerPlanner` (pure rules), `RestartExecutor` (drain -> sessions -> write -> restart
+  -> wait -> undrain, one at a time, halts on any failure), `SchedulerStateStore` (override, restart log, in-progress
+  record, halt; JSON with atomic replace; unreadable file starts halted), `BcServiceControl` (real BC),
+  `NstConfigLocator` (ImagePath -> settings file, no admin needed), `DrainState`.
+- Reading the setting no longer uses PowerShell (no more access-denied warning storm); effective value = configured
+  value when the service started after the file was written, else "not verified".
+- Manual change: 428 + token (with client session count) -> confirm -> 202, restart now. 200 when no restart is
+  needed, 409 when refused.
+- Defaults: `Enabled=false`, `AllowRestart=false`; version 1.2.0. `bc_health_scheduler_enabled` = -1 when unknown.
+- Tests: 64 new (146 total). Planner: lead window, missed window, sessions, limits, halt, farm, DST (Mar 2027),
+  override expiry. Executor: abort without write, access denied, BC never returns, restart fails, concurrency,
+  monitor restart mid-operation, state persistence. Service: confirm flow, token single-use/expiry/mismatch.
+  Endpoints: status code mapping, 503 Draining.
+- Live (NMD-DEV-TST, AllowRestart=false, non-admin): state read from `CustomSettings.config`; disable refused
+  with the AllowRestart reason; enable (already on) recorded as override only.
+- **Live restart test (2026-12-06, LSCentral28-2, owner's OK, elevated monitor, `AllowRestart=true`):**
+  - Non-elevated first attempt: 428 -> confirm -> 202 -> drain (503) -> write failed "access denied" -> **halted,
+    no restart, file untouched**, drain released after ~20 s. Failure path verified.
+  - Elevated: off: 428 -> 202 -> 503 Draining -> file `false` -> service StartPending -> Running -> 200 after 84 s;
+    configured = effective = `false` (verified via service start time), restart recorded.
+  - Back on the same way in 78 s; override cleared; instance restored (`true`, effective `true`).
+  - Follow-ups added: startup warning when `AllowRestart` is on without admin rights; PowerShell stderr logged
+    on a failed write.

@@ -45,6 +45,9 @@ public class NavAdminScriptsTests
 
         Assert.Contains("Set-NAVServerConfiguration", script.Text);
         Assert.Contains("$env:BCHM_Value", script.Text);
+        // Regression: -ApplyTo All failed every time ("Setting EnableTaskScheduler does not support dynamic updating").
+        Assert.Contains("-ApplyTo ConfigFile", script.Text);
+        Assert.DoesNotContain("-ApplyTo All", script.Text);
     }
 
     [Fact]

@@ -1,6 +1,6 @@
 # 04 - Per-node session counts
 
-**Status:** In review (branch `feature/per-node-sessions`)
+**Status:** Done (PR #4)
 
 ## Problem
 `[Active Session]` holds sessions of **all** service tiers that share the database. The query has no filter, so
