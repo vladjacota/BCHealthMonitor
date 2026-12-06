@@ -58,6 +58,9 @@
   instance match). When every source fails, the message names each source's reason instead of "All session data
   sources failed". The BC API fallback (`/api/microsoft/runtime/v1.0/sessions`) answers 404 on on-prem BC; left
   as is for now.
+- Content root is the exe's folder: run as `dotnet src\...\BCHealthMonitor.dll` from the repo root (the command in
+  `CLAUDE.md`), the monitor silently ignored its `appsettings.json` (looked in the current directory). As a Windows
+  service it already used the exe's folder. An explicit `--contentRoot` still wins.
 - Not done (optional, owner said to drop nice-to-haves): `Server:DetailsAccess`.
 
 **Measured (dev laptop, NMD-DEV-TST, the spike's harness: one HttpClient with keep-alive, total time per request)**
