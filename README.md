@@ -272,8 +272,7 @@ The service tries multiple sources in order:
 1. **SQL** (fastest, full breakdown by session type). Counts only this node's sessions: rows whose
    `Server Instance Name` and `Server Computer Name` match this instance, and whose server instance is registered
    as running. Other service tiers sharing the database are not counted. Type mapping: `docs/CLIENT_TYPE_ENUM.md`
-2. **BC API** (`/api/microsoft/runtime/v1.0/sessions`)
-3. **Performance Counters** (total count only, no type breakdown)
+2. **Performance Counters** (total count only, no type breakdown)
 
 ## Installation
 

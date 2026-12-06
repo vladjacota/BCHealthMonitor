@@ -30,15 +30,6 @@ public class SessionCountsTests
     }
 
     [Fact]
-    public void FromApi_SetsSourceCorrectly()
-    {
-        var sessions = SessionCounts.FromApi(100, 50, 10);
-
-        Assert.Equal("api", sessions.Source);
-        Assert.True(sessions.IsValid);
-    }
-
-    [Fact]
     public void FromPerfCounter_AssumesAllClientSessions()
     {
         var sessions = SessionCounts.FromPerfCounter(150);

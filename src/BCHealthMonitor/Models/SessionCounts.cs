@@ -26,14 +26,6 @@ public class SessionCounts
         Source = "sql"
     };
 
-    public static SessionCounts FromApi(int webClient, int webService, int background) => new()
-    {
-        WebClient = webClient,
-        WebService = webService,
-        Background = background,
-        Source = "api"
-    };
-
     public static SessionCounts FromPerfCounter(int total) => new()
     {
         // When using perf counters, we can't distinguish session types

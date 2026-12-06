@@ -111,14 +111,6 @@ try
 
     // Add services
     
-    // HTTP client for the BC API session-count fallback (medium tier)
-    builder.Services.AddHttpClient("BCApi", client => client.Timeout = TimeSpan.FromSeconds(5))
-        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            ConnectTimeout = TimeSpan.FromSeconds(2),
-            Credentials = System.Net.CredentialCache.DefaultCredentials // Windows auth
-        });
-
     // Probe clients: timeouts come from the probe's own cancellation (fast 1 s, deep 5 s); no redirects.
     static SocketsHttpHandler ProbeHandler(IServiceProvider sp, bool authenticated)
     {
