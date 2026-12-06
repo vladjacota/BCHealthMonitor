@@ -38,33 +38,47 @@ public class SessionDataService : ISessionDataService
     public async Task<SessionCounts> GetSessionCountsAsync()
     {
         // Try SQL first (fastest, most detailed)
-        var result = await TryGetFromSqlAsync();
-        if (result.IsValid)
+        var sql = await TryGetFromSqlAsync();
+        if (sql.IsValid)
         {
             _logger.LogDebug("Session counts from SQL: {Total} total ({WebClient} web client, {WebService} web service, {Background} background)",
-                result.Total, result.WebClient, result.WebService, result.Background);
-            return result;
+                sql.Total, sql.WebClient, sql.WebService, sql.Background);
+            return sql;
         }
 
         // Fallback to BC API
-        result = await TryGetFromApiAsync();
-        if (result.IsValid)
+        var api = await TryGetFromApiAsync();
+        if (api.IsValid)
         {
             _logger.LogDebug("Session counts from API: {Total} total ({WebClient} web client, {WebService} web service, {Background} background)",
-                result.Total, result.WebClient, result.WebService, result.Background);
-            return result;
+                api.Total, api.WebClient, api.WebService, api.Background);
+            return api;
         }
 
         // Last resort: Performance counters (total only)
-        result = await TryGetFromPerfCounterAsync();
-        if (result.IsValid)
+        var perf = await TryGetFromPerfCounterAsync();
+        if (perf.IsValid)
         {
-            _logger.LogDebug("Session counts from PerfCounter: {Total} total (type breakdown unavailable)", result.Total);
-            return result;
+            _logger.LogDebug("Session counts from PerfCounter: {Total} total (type breakdown unavailable)", perf.Total);
+            return perf;
         }
 
-        _logger.LogDebug("All session data sources failed"); // the probe engine logs changes, not every round
-        return SessionCounts.Empty("none", "All session data sources failed");
+        var failed = AllFailed(sql, api, perf);
+        _logger.LogDebug("{Error}", failed.ErrorMessage); // the probe engine logs changes, not every round
+        return failed;
+    }
+
+    /// <summary>No source delivered: say why for each one (the status page and the log show this text).</summary>
+    public static SessionCounts AllFailed(SessionCounts sql, SessionCounts api, SessionCounts perf)
+    {
+        static string Reason(SessionCounts c)
+        {
+            var text = (c.ErrorMessage ?? "failed").ReplaceLineEndings(" ");
+            return text.Length > 120 ? text[..120] + "..." : text;
+        }
+
+        return SessionCounts.Empty("none",
+            $"No session source: SQL: {Reason(sql)}; BC API: {Reason(api)}; performance counter: {Reason(perf)}");
     }
 
     private async Task<SessionCounts> TryGetFromSqlAsync()
@@ -294,6 +308,33 @@ public class SessionDataService : ISessionDataService
         }
     }
 
+    /// <summary>
+    /// Counter category and instance for this BC instance's "# Active sessions", or null. Tried in order: an
+    /// instance-specific "Microsoft Dynamics 365 Business Central: {instance}" category, then the shared
+    /// "Microsoft Dynamics 365 Business Central" and "Microsoft Dynamics NAV" categories with the instance as counter
+    /// instance (BC 27 on-prem registers only "Microsoft Dynamics NAV", instances in lower case).
+    /// </summary>
+    public static (string Category, string Instance)? FindPerfCounter(Func<string, bool> categoryExists,
+        Func<string, string[]> instanceNames, string instanceName)
+    {
+        var specific = $"Microsoft Dynamics 365 Business Central: {instanceName}";
+        if (categoryExists(specific))
+        {
+            return (specific, "");
+        }
+
+        foreach (var shared in new[] { "Microsoft Dynamics 365 Business Central", "Microsoft Dynamics NAV" })
+        {
+            if (categoryExists(shared) &&
+                instanceNames(shared).FirstOrDefault(i => i.Equals(instanceName, StringComparison.OrdinalIgnoreCase)) is { } instance)
+            {
+                return (shared, instance);
+            }
+        }
+
+        return null;
+    }
+
     private Task<SessionCounts> TryGetFromPerfCounterAsync()
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
@@ -303,31 +344,15 @@ public class SessionDataService : ISessionDataService
 
         try
         {
-            // Try instance-specific category first (most common pattern)
-            var categoryName = $"Microsoft Dynamics 365 Business Central: {_instanceName}";
-            string? instanceParameter = null;
-
-            if (!PerformanceCounterCategory.Exists(categoryName))
+            if (FindPerfCounter(PerformanceCounterCategory.Exists, c => new PerformanceCounterCategory(c).GetInstanceNames(), _instanceName)
+                is not (string categoryName, string instance))
             {
-                // Fallback to generic category (older BC versions or different installation)
-                categoryName = "Microsoft Dynamics 365 Business Central";
-
-                if (!PerformanceCounterCategory.Exists(categoryName))
-                {
-                    _logger.LogDebug(
-                        "BC performance counter category not found. Tried: " +
-                        "'Microsoft Dynamics 365 Business Central: {InstanceName}' and " +
-                        "'Microsoft Dynamics 365 Business Central'",
-                        _instanceName);
-                    return Task.FromResult(SessionCounts.Empty("perfcounter",
-                        "Performance counter category not found"));
-                }
-
-                // For generic category, need to specify instance name as parameter
-                instanceParameter = _instanceName;
+                return Task.FromResult(SessionCounts.Empty("perfcounter",
+                    $"Performance counter for instance '{_instanceName}' not found (instance not running, or counters not installed)"));
             }
+            var instanceParameter = instance.Length > 0 ? instance : null;
 
-            // BC uses "# Active Sessions" counter (not "# Open Sessions")
+            // BC uses "# Active sessions" (not "# Open Sessions"); counter names are case-insensitive
             using var counter = new PerformanceCounter(
                 categoryName,
                 "# Active Sessions",

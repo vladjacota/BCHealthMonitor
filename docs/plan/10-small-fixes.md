@@ -52,6 +52,12 @@
 - Small fixes: business-hours fallback (unknown time zone) now honours `Days`; memory comes from
   `GlobalMemoryStatusEx` (machine memory; the 1.1.0 fallback used the monitor's own working set and a made-up
   16 GB total); `Logging:ApplicationInsights` removed (unknown keys in installed configs are ignored).
+- Found by the owner while checking the page (no SQL configured, all sources failed): the performance-counter
+  fallback never worked on BC 27 on-prem. It only looked for "Microsoft Dynamics 365 Business Central" counter
+  sets; BC 27 registers "Microsoft Dynamics NAV" with lower-case instance names. Now tried as well (case-insensitive
+  instance match). When every source fails, the message names each source's reason instead of "All session data
+  sources failed". The BC API fallback (`/api/microsoft/runtime/v1.0/sessions`) answers 404 on on-prem BC; left
+  as is for now.
 - Not done (optional, owner said to drop nice-to-haves): `Server:DetailsAccess`.
 
 **Measured (dev laptop, NMD-DEV-TST, the spike's harness: one HttpClient with keep-alive, total time per request)**
