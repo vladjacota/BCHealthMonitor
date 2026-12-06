@@ -19,6 +19,7 @@ public sealed class HealthProbeEngine : BackgroundService
     private readonly BCInstanceOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<HealthProbeEngine> _logger;
+    private readonly object _roundGate = new();
     private bool? _lastReady;
     private bool _warnedUnverified;
 
@@ -67,10 +68,10 @@ public sealed class HealthProbeEngine : BackgroundService
     public async Task RunFastRoundAsync(CancellationToken cancellationToken)
     {
         var started = _time.GetTimestamp();
-        var result = await _probe.FastAsync(cancellationToken);
+        var raw = await _probe.FastAsync(cancellationToken);
         HealthMetrics.ProbeLatency.WithLabels("fast").Observe(_time.GetElapsedTime(started).TotalSeconds);
 
-        _store.Update(s => s with { Fast = result });
+        _store.Update(s => s with { Fast = ProbeRules.ApplyTimeoutTolerance(raw, s.Fast, Probes.FastTimeoutsBeforeDown) });
         AfterRound();
 
         HealthMetrics.SchedulerEnabled.Set(_scheduler.IsSchedulerEnabled switch { true => 1, false => 0, null => -1 });
@@ -102,9 +103,17 @@ public sealed class HealthProbeEngine : BackgroundService
                 "Deep check got {Detail}: the monitor's account is not a BC user, so only 'BC answers' is verified, not 'BC serves requests' " +
                 "(an expired license would not be detected). Run the monitor under an account that is a BC user to enable it.", detail);
         }
-        else if (previous?.Outcome != outcome)
+        else if (previous?.Outcome != outcome || previous.Detail != detail && outcome == DeepOutcome.Fail)
         {
-            _logger.Log(outcome == DeepOutcome.Fail ? LogLevel.Warning : LogLevel.Information, "Deep check: {Outcome} ({Detail})", outcome, detail);
+            if (outcome == DeepOutcome.Fail && ProbeRules.IsTenantProblem(detail))
+            {
+                _logger.LogError("Deep check: {Detail}. This is a multitenant instance: set BCInstance:Probes:Tenant to a mounted tenant (currently '{Tenant}')",
+                    detail, Probes.Tenant);
+            }
+            else
+            {
+                _logger.Log(outcome == DeepOutcome.Fail ? LogLevel.Warning : LogLevel.Information, "Deep check: {Outcome} ({Detail})", outcome, detail);
+            }
         }
 
         AfterRound();
@@ -169,6 +178,15 @@ public sealed class HealthProbeEngine : BackgroundService
     }
 
     private void AfterRound()
+    {
+        // Called from three loops: serialize so READY/NOT READY transitions are logged exactly once.
+        lock (_roundGate)
+        {
+            AfterRoundLocked();
+        }
+    }
+
+    private void AfterRoundLocked()
     {
         var snapshot = _store.Current;
         var now = _time.GetUtcNow();

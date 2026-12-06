@@ -10,9 +10,28 @@ public static class ProbeRules
     /// </summary>
     public static Uri FastUrl(string baseUrl) => Combine(baseUrl, "/ODataV4/$metadata", tenant: "");
 
+    public const string DefaultDeepPath = "/ODataV4/Company";
+
+    /// <summary>The 1.1.0 default, still written in upgraded appsettings.json files.</summary>
+    public const string LegacyDefaultPath = "/ODataV4/$metadata";
+
+    /// <summary>
+    /// Deep-check path. Empty, or the 1.1.0 default $metadata (0.4-1.4 s per authenticated call, more on large
+    /// LS Central databases), becomes the light /ODataV4/Company.
+    /// </summary>
+    public static string DeepPath(string configured) =>
+        string.IsNullOrWhiteSpace(configured) || configured.Trim().Equals(LegacyDefaultPath, StringComparison.OrdinalIgnoreCase)
+            ? DefaultDeepPath
+            : configured.Trim();
+
     /// <summary>Authenticated deep-tier URL: BaseUrl + HealthEndpoint (+ ?tenant=).</summary>
     public static Uri DeepUrl(string baseUrl, string healthEndpoint, string tenant) =>
-        Combine(baseUrl, string.IsNullOrWhiteSpace(healthEndpoint) ? "/ODataV4/Company" : healthEndpoint, tenant);
+        Combine(baseUrl, DeepPath(healthEndpoint), tenant);
+
+    /// <summary>A BC answer that means the configured tenant is wrong (multitenant instance, Probes:Tenant).</summary>
+    public static bool IsTenantProblem(string detail) =>
+        detail.Contains("tenant", StringComparison.OrdinalIgnoreCase) &&
+        (detail.Contains("not mounted", StringComparison.OrdinalIgnoreCase) || detail.Contains("does not exist", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Fast tier: BC itself answered (401 = needs login, so the instance is up).</summary>
     public static bool BcAnswers(int? httpStatus) =>
@@ -24,6 +43,27 @@ public static class ProbeRules
         401 or 403 => DeepOutcome.PassUnverified,
         _ => DeepOutcome.Fail
     };
+
+    /// <summary>
+    /// Fast tier under load: a timeout is not a definitive "down" (BC may be slow but alive on every node at once).
+    /// It only counts as down once it repeats; definitive answers (stopped, 503, 404, refused) count at once.
+    /// </summary>
+    public static FastResult ApplyTimeoutTolerance(FastResult current, FastResult? previous, int timeoutsBeforeDown)
+    {
+        if (!current.TimedOut)
+        {
+            return current with { ConsecutiveTimeouts = 0 };
+        }
+
+        var timeouts = (previous?.TimedOut == true ? previous.ConsecutiveTimeouts : 0) + 1;
+        var stillAnswering = previous is { BcAnswers: true, ServiceRunning: true } && timeouts < Math.Max(1, timeoutsBeforeDown);
+        return current with
+        {
+            ConsecutiveTimeouts = timeouts,
+            BcAnswers = stillAnswering,
+            Detail = stillAnswering ? $"BC answers slowly ({current.Detail}; {timeouts} timeout(s) in a row)" : current.Detail
+        };
+    }
 
     /// <summary>Deep tier cadence: slow while passing, fast while failing or before the first result.</summary>
     public static TimeSpan NextDeepDelay(DeepResult? last, TimeSpan passingInterval, TimeSpan fastInterval) =>
@@ -47,7 +87,8 @@ public static class ProbeRules
     private static Uri Combine(string baseUrl, string path, string tenant)
     {
         var builder = new UriBuilder(baseUrl.TrimEnd('/') + "/" + path.TrimStart('/'));
-        if (builder.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+        // Only for plain HTTP: with HTTPS the host name must match the service tier's certificate.
+        if (builder.Scheme == Uri.UriSchemeHttp && builder.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
         {
             builder.Host = "127.0.0.1";
         }

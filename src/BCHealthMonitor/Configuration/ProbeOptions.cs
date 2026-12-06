@@ -12,6 +12,18 @@ public class ProbeOptions
     /// <summary>Timeout of the fast tier's HTTP request.</summary>
     public int FastTimeoutMs { get; set; } = 1000;
 
+    /// <summary>
+    /// Fast-tier timeouts in a row before "BC does not answer". A slow-but-alive BC under peak load must not drop
+    /// every node in one round; definitive answers (stopped, 503, 404, refused) count at once.
+    /// </summary>
+    public int FastTimeoutsBeforeDown { get; set; } = 2;
+
+    /// <summary>
+    /// Accept any TLS certificate for the probes (HTTPS BaseUrl with a self-signed or untrusted service-tier
+    /// certificate). Default false: a certificate problem makes the node not ready, with the reason shown.
+    /// </summary>
+    public bool AcceptAnyServerCertificate { get; set; } = false;
+
     /// <summary>Medium tier: SQL session counts, CPU, memory.</summary>
     public int MediumIntervalSeconds { get; set; } = 5;
 

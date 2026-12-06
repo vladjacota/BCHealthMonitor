@@ -180,6 +180,8 @@ Edit `appsettings.json`:
   "Probes": {
     "FastIntervalSeconds": 2,
     "FastTimeoutMs": 1000,
+    "FastTimeoutsBeforeDown": 2,
+    "AcceptAnyServerCertificate": false,
     "MediumIntervalSeconds": 5,
     "SqlConnectTimeoutSeconds": 2,
     "SqlCommandTimeoutSeconds": 2,
@@ -196,7 +198,12 @@ Edit `appsettings.json`:
 
 - **BaseUrl**: the instance's OData base URL. `localhost` is probed as `127.0.0.1` (a refused `localhost`
   connection costs ~4 s on Windows).
-- **HealthEndpoint**: deep-check path. `/ODataV4/$metadata` also works but costs 0.4-1.4 s per call.
+- **HealthEndpoint**: deep-check path. The 1.1.0 default `/ODataV4/$metadata` (0.4-1.4 s per authenticated call) is
+  replaced by `/ODataV4/Company` automatically; set another path to override.
+- **FastTimeoutsBeforeDown**: a slow-but-alive BC (fast check timing out) only counts as down after this many
+  timeouts in a row, so peak load on all nodes does not drop the farm. Stopped/503/404/refused count at once.
+- **HTTPS BaseUrl**: the host name must match the service tier's certificate (`localhost` is only rewritten to
+  `127.0.0.1` for plain HTTP). With a self-signed or untrusted certificate set `AcceptAnyServerCertificate: true`.
 - **Probes:Tenant**: tenant for the deep check on multitenant instances (e.g. `default`).
 - **No longer used since 1.2.0:** `Strategy`, `TcpPort`, `HealthCheckTimeoutSeconds`, `Server:CacheDurationSeconds`,
   and `Server:StartupDelaySeconds` for health (startup ends after the first fast and deep results). A warning is
@@ -241,6 +248,24 @@ Edit `appsettings.json`:
 - **ApiKey**: required in the `X-Api-Key` header for the scheduler control endpoints; empty disables them.
   Treat it as a secret: `install.ps1` limits the settings file to administrators and the service account
 - **StartupDelaySeconds**: Wait time before health checks become active (allows BC to start)
+
+## Upgrading to 1.2.0
+
+Readiness now really checks BC: 1.1.0 fell back to "Windows service running", which hid configuration problems.
+`upgrade.ps1` keeps your `appsettings.json`, so check these **before** upgrading, and **upgrade one node at a time**:
+
+1. **Multitenant instances:** set `BCInstance:Probes:Tenant` to a mounted tenant (e.g. `default`). Without it the
+   deep check gets "The tenant 'default' is not mounted or does not exist" and the node is not ready (logged as an
+   error naming the setting).
+2. **HTTPS BaseUrl:** the host must match the service tier's certificate, or set `Probes:AcceptAnyServerCertificate`.
+3. **Account:** the deep check runs as the monitor's service account. If it is not a BC user, BC answers 401: the
+   node is still ready, but an expired license or a BC that cannot serve requests is not detected (logged warning).
+4. **Scheduler control:** `SchedulerControl:Enabled` and `AllowRestart` default to `false` (see scheduler section).
+5. **API key:** set `Server:ApiKey` to re-enable the control endpoints.
+
+`upgrade.ps1` waits up to 90 s for `/health/ready` and stops with the reason if the node is not ready. Fix that
+before upgrading the next node. Settings no longer used: `Strategy`, `TcpPort`, `HealthCheckTimeoutSeconds`,
+`Server:CacheDurationSeconds`, `Server:StartupDelaySeconds` (for health).
 
 ## Session Data Sources
 

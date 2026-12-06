@@ -13,6 +13,61 @@ public class ProbeRulesTests
         Assert.Equal(expected, ProbeRules.FastUrl(baseUrl).ToString());
     }
 
+    [Fact]
+    public void Https_KeepsTheHostName_ForCertificateValidation()
+    {
+        Assert.Equal("https://localhost:7048/BC/ODataV4/$metadata", ProbeRules.FastUrl("https://localhost:7048/BC").ToString());
+        Assert.Equal("https://localhost:7048/BC/ODataV4/Company", ProbeRules.DeepUrl("https://localhost:7048/BC", "", "").ToString());
+    }
+
+    [Theory]
+    [InlineData("/ODataV4/$metadata", "/ODataV4/Company")]   // 1.1.0 default in upgraded configs: too heavy every 30 s
+    [InlineData("/odatav4/$METADATA", "/ODataV4/Company")]
+    [InlineData("", "/ODataV4/Company")]
+    [InlineData("/api/v2.0/companies", "/api/v2.0/companies")]
+    public void DeepPath_MapsLegacyDefault(string configured, string expected)
+    {
+        Assert.Equal(expected, ProbeRules.DeepPath(configured));
+    }
+
+    [Theory]
+    [InlineData("HTTP 400: The tenant 'default' is not mounted or does not exist.", true)]
+    [InlineData("HTTP 400: Your program license has expired.", false)]
+    public void IsTenantProblem(string detail, bool expected)
+    {
+        Assert.Equal(expected, ProbeRules.IsTenantProblem(detail));
+    }
+
+    private static FastResult Fast(bool answers, bool timedOut = false, int timeouts = 0) =>
+        new(DateTimeOffset.UtcNow, true, answers, 3, timedOut ? "No answer from BC: timed out after 1000 ms" : "BC answers (HTTP 401)", timedOut, timeouts);
+
+    [Fact]
+    public void FastTimeout_OnceIsTolerated_TwiceIsDown()
+    {
+        // Peak load on every node: one slow answer must not drop the whole farm in a single round.
+        var first = ProbeRules.ApplyTimeoutTolerance(Fast(false, timedOut: true), Fast(true), 2);
+        Assert.True(first.BcAnswers);
+        Assert.Equal(1, first.ConsecutiveTimeouts);
+        Assert.Contains("slowly", first.Detail);
+
+        var second = ProbeRules.ApplyTimeoutTolerance(Fast(false, timedOut: true), first, 2);
+        Assert.False(second.BcAnswers);
+        Assert.Equal(2, second.ConsecutiveTimeouts);
+
+        var recovered = ProbeRules.ApplyTimeoutTolerance(Fast(true), second, 2);
+        Assert.True(recovered.BcAnswers);
+        Assert.Equal(0, recovered.ConsecutiveTimeouts);
+    }
+
+    [Fact]
+    public void FastTimeout_NoToleranceWithoutAPreviousAnswer_OrForDefinitiveAnswers()
+    {
+        Assert.False(ProbeRules.ApplyTimeoutTolerance(Fast(false, timedOut: true), previous: null, 2).BcAnswers);
+        Assert.False(ProbeRules.ApplyTimeoutTolerance(Fast(false, timedOut: true), Fast(false), 2).BcAnswers);
+        // 503 from http.sys is definitive: down at once even after a good round
+        Assert.False(ProbeRules.ApplyTimeoutTolerance(Fast(false), Fast(true), 2).BcAnswers);
+    }
+
     [Theory]
     [InlineData("http://localhost:9048/NMD-DEV-TST", "/ODataV4/Company", "", "http://127.0.0.1:9048/NMD-DEV-TST/ODataV4/Company")]
     [InlineData("http://localhost:9048/NMD-DEV-TST", "/ODataV4/Company", "master", "http://127.0.0.1:9048/NMD-DEV-TST/ODataV4/Company?tenant=master")]

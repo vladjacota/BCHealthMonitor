@@ -113,21 +113,28 @@ try
         });
 
     // Probe clients: timeouts come from the probe's own cancellation (fast 1 s, deep 5 s); no redirects.
+    static SocketsHttpHandler ProbeHandler(IServiceProvider sp, bool authenticated)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            ConnectTimeout = TimeSpan.FromSeconds(2),
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        };
+        if (authenticated)
+        {
+            handler.Credentials = System.Net.CredentialCache.DefaultCredentials; // the monitor's Windows account
+        }
+        if (sp.GetRequiredService<IOptions<HealthMonitorOptions>>().Value.BCInstance.Probes.AcceptAnyServerCertificate)
+        {
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+        }
+        return handler;
+    }
     builder.Services.AddHttpClient(BcProbe.AnonymousClient, client => client.Timeout = Timeout.InfiniteTimeSpan)
-        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            ConnectTimeout = TimeSpan.FromSeconds(2),
-            AllowAutoRedirect = false,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
-        });
+        .ConfigurePrimaryHttpMessageHandler(sp => ProbeHandler(sp, authenticated: false));
     builder.Services.AddHttpClient(BcProbe.AuthenticatedClient, client => client.Timeout = Timeout.InfiniteTimeSpan)
-        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            ConnectTimeout = TimeSpan.FromSeconds(2),
-            AllowAutoRedirect = false,
-            Credentials = System.Net.CredentialCache.DefaultCredentials, // the monitor's Windows account
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
-        });
+        .ConfigurePrimaryHttpMessageHandler(sp => ProbeHandler(sp, authenticated: true));
 
     // Register services
     builder.Services.AddSingleton<IPowerShellRunner, PowerShellRunner>();

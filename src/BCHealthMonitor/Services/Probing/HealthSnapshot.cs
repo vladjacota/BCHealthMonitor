@@ -3,7 +3,10 @@ using BCHealthMonitor.Models;
 namespace BCHealthMonitor.Services.Probing;
 
 /// <summary>Fast tier: is the instance's service running, and does BC itself answer on its own URL?</summary>
-public sealed record FastResult(DateTimeOffset At, bool ServiceRunning, bool BcAnswers, long LatencyMs, string Detail);
+/// <param name="TimedOut">The request got no answer within the fast timeout (not a definitive "down").</param>
+/// <param name="ConsecutiveTimeouts">Timeouts in a row, see <see cref="ProbeRules.ApplyTimeoutTolerance"/>.</param>
+public sealed record FastResult(DateTimeOffset At, bool ServiceRunning, bool BcAnswers, long LatencyMs, string Detail,
+    bool TimedOut = false, int ConsecutiveTimeouts = 0);
 
 public enum DeepOutcome
 {

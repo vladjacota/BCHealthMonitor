@@ -52,7 +52,7 @@ public sealed class BcProbe : IBcProbe
         }
 
         var url = ProbeRules.FastUrl(_options.BaseUrl);
-        var (code, latency, error) = await GetAsync(AnonymousClient, url, TimeSpan.FromMilliseconds(_options.Probes.FastTimeoutMs), cancellationToken);
+        var (code, latency, error, timedOut) = await GetAsync(AnonymousClient, url, TimeSpan.FromMilliseconds(_options.Probes.FastTimeoutMs), cancellationToken);
         var answers = ProbeRules.BcAnswers(code);
         var detail = answers
             ? $"BC answers (HTTP {code})"
@@ -63,19 +63,19 @@ public sealed class BcProbe : IBcProbe
                 null => $"No answer from BC: {error} - {url}",
                 _ => $"Unexpected HTTP {code} - {url}"
             };
-        return new FastResult(_time.GetUtcNow(), true, answers, latency, detail);
+        return new FastResult(_time.GetUtcNow(), true, answers, latency, detail, timedOut);
     }
 
     public async Task<(DeepOutcome Outcome, long LatencyMs, string Detail)> DeepAsync(CancellationToken cancellationToken)
     {
         var url = ProbeRules.DeepUrl(_options.BaseUrl, _options.HealthEndpoint, _options.Probes.Tenant);
-        var (code, latency, error) = await GetAsync(AuthenticatedClient, url, TimeSpan.FromSeconds(_options.Probes.DeepTimeoutSeconds), cancellationToken);
+        var (code, latency, error, _) = await GetAsync(AuthenticatedClient, url, TimeSpan.FromSeconds(_options.Probes.DeepTimeoutSeconds), cancellationToken);
         var outcome = ProbeRules.ClassifyDeep(code);
         var detail = code is { } c ? $"HTTP {c}{(error != null ? $": {error}" : "")}" : $"No answer: {error}";
         return (outcome, latency, detail);
     }
 
-    private async Task<(int? Code, long LatencyMs, string? Error)> GetAsync(string clientName, Uri url, TimeSpan timeout, CancellationToken cancellationToken)
+    private async Task<(int? Code, long LatencyMs, string? Error, bool TimedOut)> GetAsync(string clientName, Uri url, TimeSpan timeout, CancellationToken cancellationToken)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
@@ -90,15 +90,20 @@ public sealed class BcProbe : IBcProbe
                 var body = await response.Content.ReadAsStringAsync(cts.Token);
                 reason = ExtractMessage(body);
             }
-            return ((int)response.StatusCode, sw.ElapsedMilliseconds, reason);
+            return ((int)response.StatusCode, sw.ElapsedMilliseconds, reason, false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return (null, sw.ElapsedMilliseconds, $"timed out after {timeout.TotalMilliseconds:0} ms");
+            return (null, sw.ElapsedMilliseconds, $"timed out after {timeout.TotalMilliseconds:0} ms", true);
+        }
+        catch (HttpRequestException ex) when (ex.InnerException is System.Security.Authentication.AuthenticationException tls)
+        {
+            return (null, sw.ElapsedMilliseconds,
+                $"TLS: {tls.Message} (the BaseUrl host must match the service tier's certificate; or set Probes:AcceptAnyServerCertificate)", false);
         }
         catch (HttpRequestException ex)
         {
-            return (null, sw.ElapsedMilliseconds, ex.InnerException?.Message ?? ex.Message);
+            return (null, sw.ElapsedMilliseconds, ex.InnerException?.Message ?? ex.Message, false);
         }
     }
 

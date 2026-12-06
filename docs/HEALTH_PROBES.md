@@ -95,8 +95,10 @@ IIS ARR 30 s; Azure Application Gateway 30 s / 30 s x 3.
 9. **Startup gating:** ready after the first successful fast-tier and deep-tier check (replaces the fixed delay).
 10. **Drain:** `DrainSeconds` >= load balancer detection + monitor staleness + margin. HAProxy ~8 s, NetScaler
     ~17 s, + 3 s staleness -> **the 30 s default fits both**; document the formula.
-11. **Detection end to end:** monitor adds at most ~3 s (2 s interval + 1 s timeout) to the load balancer's own
-    detection: ~9-11 s on HAProxy, ~18-20 s on NetScaler.
+11. **Detection end to end:** for a stopped service or an instance that stops serving its URL, the monitor adds at
+    most ~3 s (2 s interval + 1 s timeout) to the load balancer's own detection: ~9-11 s on HAProxy, ~18-20 s on
+    NetScaler. A BC that only *times out* (slow, alive) counts as down after 2 timeouts in a row (~5 s). A BC that
+    answers but stops serving requests (deep check) is detected within ~34 s (30 s deep interval + 2 s retry).
 
 12. **Capacity 503s only on SQL-sourced counts** (or the last good SQL value, at most 60 s old). The fallbacks
     (BC API, performance counter) count every session as a client session, and during a SQL outage every node falls

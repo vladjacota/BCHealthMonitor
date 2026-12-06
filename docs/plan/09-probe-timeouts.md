@@ -51,8 +51,9 @@ NetScaler.
   scenarios: BC running, BC stopped, SQL unreachable (measured with `measure-endpoints`-style runs, 50+ samples).
 - SQL unreachable + BC healthy -> load-balancer endpoints stay **200**.
 - BC stopped -> **503 within <= 3 s** of the stop (fast tier), never 504.
-- An expired-license or half-started BC -> not ready within <= 10 s (deep tier at 2 s while failing, 2 failures),
-  **when the service account is a BC user**; without one, only "BC answers" is verified.
+- An expired-license or half-started BC -> **at startup** never ready (deep check must pass once); **a BC that was
+  serving and then fails** -> not ready within ~34 s (the first failure is seen up to 30 s later, the second 2 s
+  after it). Both only **when the service account is a BC user**; without one, only "BC answers" is verified.
 - SQL unreachable with non-zero client sessions -> capacity checks warn, endpoints stay 200.
 - CPU/memory over threshold -> 200 with `warn`.
 - Session count oscillating around `Max` does not flap (hysteresis test).
@@ -82,5 +83,10 @@ NetScaler.
 | BC stopped (BC170) | ~1 ms | <= 6 ms | 503 fail (1.2.0 before: 504 after 4-18 s) |
 | SQL unreachable, BC healthy | ~1 ms | <= 20 ms | **200** (before: 26 s, node marked down) |
 | BC running, license expired (LSCentral28-2) | ~2 ms | <= 35 ms | 503, never ready: "BC has not served a request yet: HTTP 400: Your program license has expired." |
+
+Review fixes: upgrade guardrails (`upgrade.ps1` waits for `/health/ready` and prints the reason; README "Upgrading
+to 1.2.0"; tenant problems logged as an error naming `Probes:Tenant`; legacy `$metadata` deep path mapped to
+`Company`), HTTPS (no `localhost` rewrite; TLS reason shown; `AcceptAnyServerCertificate`), fast-tier timeout
+tolerance (`FastTimeoutsBeforeDown` = 2; definitive answers count at once), serialized READY/NOT READY logging.
 
 Pending: "BC stopped -> 503 within <= 3 s of the stop" needs stopping a running instance (owner's OK).
