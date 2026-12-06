@@ -182,18 +182,21 @@ public class SchedulerControlService : ISchedulerControlService
     }
 
     private static readonly TimeSpan SettingCacheFor = TimeSpan.FromSeconds(5);
-    private (DateTimeOffset At, SchedulerSetting Setting)? _settingCache;
+    private sealed record CachedSetting(DateTimeOffset At, SchedulerSetting Setting);
+
+    /// <summary>One immutable object, published atomically (this singleton serves concurrent requests).</summary>
+    private CachedSetting? _settingCache;
 
     /// <summary>Status and details pages call this often; the setting only changes with a restart or a write.</summary>
     private async Task<SchedulerSetting> ReadSettingCachedAsync(DateTimeOffset now)
     {
-        if (_executor.CurrentOperation == null && _settingCache is { } c && now - c.At < SettingCacheFor)
+        if (_executor.CurrentOperation == null && Volatile.Read(ref _settingCache) is { } c && now - c.At < SettingCacheFor)
         {
             return c.Setting;
         }
 
         var setting = await _bc.ReadSettingAsync(CancellationToken.None);
-        _settingCache = (now, setting);
+        Volatile.Write(ref _settingCache, new CachedSetting(now, setting));
         return setting;
     }
 

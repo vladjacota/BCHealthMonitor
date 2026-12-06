@@ -1,5 +1,6 @@
 using BCHealthMonitor.Configuration;
 using BCHealthMonitor.Models;
+using BCHealthMonitor.Services;
 using Microsoft.Extensions.Options;
 
 namespace BCHealthMonitor.Services.Probing;
@@ -16,17 +17,21 @@ public sealed class HealthProbeEngine : BackgroundService
     private readonly IHealthSnapshotStore _store;
     private readonly IStartupStateService _startup;
     private readonly ISchedulerControlService _scheduler;
+    private readonly IDrainState _drain;
     private readonly BCInstanceOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<HealthProbeEngine> _logger;
     private readonly object _roundGate = new();
     private bool? _lastReady;
+    /// <summary>Incremented whenever the fast tier sees the service not running: deep results from before are void.</summary>
+    private int _serviceGeneration;
     private bool _warnedUnverified;
 
     public HealthProbeEngine(IBcProbe probe, IServiceScopeFactory scopes, ISystemMetricsService system, IHealthSnapshotStore store,
-        IStartupStateService startup, ISchedulerControlService scheduler, IOptions<HealthMonitorOptions> options, TimeProvider time,
-        ILogger<HealthProbeEngine> logger)
+        IStartupStateService startup, ISchedulerControlService scheduler, IDrainState drain, IOptions<HealthMonitorOptions> options,
+        TimeProvider time, ILogger<HealthProbeEngine> logger)
     {
+        _drain = drain;
         _probe = probe;
         _scopes = scopes;
         _system = system;
@@ -46,6 +51,9 @@ public sealed class HealthProbeEngine : BackgroundService
             "Health probes: fast every {Fast}s (timeout {FastTimeout} ms), medium every {Medium}s, deep every {Deep}s while passing (timeout {DeepTimeout}s), stale after {Stale}s",
             Probes.FastIntervalSeconds, Probes.FastTimeoutMs, Probes.MediumIntervalSeconds, Probes.DeepIntervalSeconds,
             Probes.DeepTimeoutSeconds, Probes.StaleAfterSeconds);
+
+        // Until the first medium round has read the scheduler state, it is unknown (not "off").
+        HealthMetrics.SchedulerEnabled.Set(-1);
 
         // One fast round first: the deep tier skips its (slow) request when the service is known to be down.
         try
@@ -71,21 +79,36 @@ public sealed class HealthProbeEngine : BackgroundService
         var raw = await _probe.FastAsync(cancellationToken);
         HealthMetrics.ProbeLatency.WithLabels("fast").Observe(_time.GetElapsedTime(started).TotalSeconds);
 
-        _store.Update(s => s with { Fast = ProbeRules.ApplyTimeoutTolerance(raw, s.Fast, Probes.FastTimeoutsBeforeDown) });
-        AfterRound();
+        if (!raw.ServiceRunning)
+        {
+            // A restarted service must prove itself again: drop the deep result of the previous service lifetime.
+            Interlocked.Increment(ref _serviceGeneration);
+        }
 
-        HealthMetrics.SchedulerEnabled.Set(_scheduler.IsSchedulerEnabled switch { true => 1, false => 0, null => -1 });
-        HealthMetrics.SchedulerRestartPending.Set(_scheduler.RestartPending ? 1 : 0);
+        _store.Update(s => s with
+        {
+            Fast = ProbeRules.ApplyTimeoutTolerance(raw, s.Fast, Probes.FastTimeoutsBeforeDown),
+            Deep = raw.ServiceRunning ? s.Deep : null
+        });
+        AfterRound();
     }
 
     public async Task RunDeepRoundAsync(CancellationToken cancellationToken)
     {
         var started = _time.GetTimestamp();
+        var generation = Volatile.Read(ref _serviceGeneration);
         // No point waiting for a timeout when the fast tier already knows the service is down.
         var (outcome, latency, detail) = _store.Current.Fast is { ServiceRunning: false } fast
             ? (DeepOutcome.Fail, 0L, fast.Detail)
             : await _probe.DeepAsync(cancellationToken);
         HealthMetrics.ProbeLatency.WithLabels("deep").Observe(_time.GetElapsedTime(started).TotalSeconds);
+
+        if (generation != Volatile.Read(ref _serviceGeneration))
+        {
+            // The service stopped while this request was in flight: its answer belongs to the old service lifetime.
+            _logger.LogDebug("Discarding deep check result from before a service stop ({Outcome})", outcome);
+            return;
+        }
 
         var previous = _store.Current.Deep;
         var snapshot = _store.Update(s =>
@@ -165,6 +188,18 @@ public sealed class HealthProbeEngine : BackgroundService
             }
         }
 
+        // Scheduler gauges: the state is otherwise only refreshed when someone opens the status page.
+        try
+        {
+            var schedulerState = await _scheduler.GetStateAsync();
+            HealthMetrics.SchedulerEnabled.Set((schedulerState.Effective ?? schedulerState.Configured) switch { true => 1, false => 0, null => -1 });
+            HealthMetrics.SchedulerRestartPending.Set(schedulerState.RestartPending ? 1 : 0);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not refresh scheduler state for the metrics");
+        }
+
         HealthMetrics.CpuPercent.Set(cpu);
         HealthMetrics.MemoryPercent.Set(memory);
         if (counts.IsValid)
@@ -198,10 +233,13 @@ public sealed class HealthProbeEngine : BackgroundService
         }
 
         var ready = HealthEvaluator.Ready(snapshot, now, _options);
-        HealthMetrics.Status.WithLabels("ready").Set(ready.GetHttpStatusCode() == 200 ? 1 : 0);
-        HealthMetrics.Status.WithLabels("client").Set(HealthEvaluator.Client(snapshot, now, _options).GetHttpStatusCode() == 200 ? 1 : 0);
-        HealthMetrics.Status.WithLabels("webservices").Set(HealthEvaluator.WebServices(snapshot, now, _options).GetHttpStatusCode() == 200 ? 1 : 0);
-        HealthMetrics.Status.WithLabels("aggregate").Set(HealthEvaluator.Aggregate(snapshot, now, _options).GetHttpStatusCode() == 200 ? 1 : 0);
+        // Same gating as the endpoints: while draining they answer 503, so the metric says "out" too.
+        var draining = _drain.IsDraining;
+        double InRotation(HealthResult r) => !draining && r.GetHttpStatusCode() == 200 ? 1 : 0;
+        HealthMetrics.Status.WithLabels("ready").Set(InRotation(ready));
+        HealthMetrics.Status.WithLabels("client").Set(InRotation(HealthEvaluator.Client(snapshot, now, _options)));
+        HealthMetrics.Status.WithLabels("webservices").Set(InRotation(HealthEvaluator.WebServices(snapshot, now, _options)));
+        HealthMetrics.Status.WithLabels("aggregate").Set(InRotation(HealthEvaluator.Aggregate(snapshot, now, _options)));
 
         var isReady = ready.GetHttpStatusCode() == 200;
         if (snapshot.StartupComplete && _lastReady != isReady)
