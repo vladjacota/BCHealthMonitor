@@ -32,6 +32,8 @@ public class ProbeRulesTests
 
     [Theory]
     [InlineData("HTTP 400: The tenant 'default' is not mounted or does not exist.", true)]
+    // Real BC 27 answer on a multitenant instance without ?tenant= (NMD-DEV-TST, 2026-12-06)
+    [InlineData("HTTP 400: A tenant was not specified, but is needed because the system has multiple tenants. Contact your system administrator.", true)]
     [InlineData("HTTP 400: Your program license has expired.", false)]
     public void IsTenantProblem(string detail, bool expected)
     {

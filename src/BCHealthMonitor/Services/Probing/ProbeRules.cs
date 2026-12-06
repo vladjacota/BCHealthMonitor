@@ -31,7 +31,9 @@ public static class ProbeRules
     /// <summary>A BC answer that means the configured tenant is wrong (multitenant instance, Probes:Tenant).</summary>
     public static bool IsTenantProblem(string detail) =>
         detail.Contains("tenant", StringComparison.OrdinalIgnoreCase) &&
-        (detail.Contains("not mounted", StringComparison.OrdinalIgnoreCase) || detail.Contains("does not exist", StringComparison.OrdinalIgnoreCase));
+        (detail.Contains("not mounted", StringComparison.OrdinalIgnoreCase) ||
+         detail.Contains("does not exist", StringComparison.OrdinalIgnoreCase) ||
+         detail.Contains("not specified", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Fast tier: BC itself answered (401 = needs login, so the instance is up).</summary>
     public static bool BcAnswers(int? httpStatus) =>
