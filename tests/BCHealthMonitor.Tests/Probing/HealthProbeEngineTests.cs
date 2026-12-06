@@ -198,6 +198,35 @@ public class HealthProbeEngineTests
     }
 
     [Fact]
+    public async Task DeepRoundStartingDuringStopInvalidation_CannotRepublishAnOldPass()
+    {
+        // Copilot review on PR #9 (3rd): a deep round starts after the stop was detected but before the stopped
+        // snapshot is published, so it still sees "running"; its request completes after the invalidation.
+        HookStore? hooked = null;
+        var (engine, probe, _, store, _) = Create(wrapStore: s => hooked = new HookStore(s));
+        await engine.RunFastRoundAsync(Ct);
+        await engine.RunDeepRoundAsync(Ct);
+        Assert.Equal(DeepOutcome.Pass, store.Current.Deep!.Outcome);
+
+        probe.BlockDeep = new TaskCompletionSource();
+        Task? deep = null;
+        hooked!.BeforeNextUpdate = () =>
+        {
+            deep = engine.RunDeepRoundAsync(Ct); // captures state, then waits in its request
+            return Task.CompletedTask;
+        };
+        probe.NextFast = new FastResult(DateTimeOffset.UtcNow, false, false, 0, "Service is Stopped");
+        await engine.RunFastRoundAsync(Ct);     // the stop is published
+        probe.BlockDeep.SetResult();            // the old request answers late with a pass
+        await deep!;
+
+        Assert.Null(store.Current.Deep);
+        probe.NextFast = null;                  // restarted: anonymous 401 only
+        await engine.RunFastRoundAsync(Ct);
+        Assert.Equal(503, HealthEvaluator.Ready(store.Current, DateTimeOffset.UtcNow, new BCInstanceOptions()).GetHttpStatusCode());
+    }
+
+    [Fact]
     public async Task StableDowntime_LogsTheStoppedServiceOnce()
     {
         // Copilot review on PR #9: each stopped fast round clears Deep, which made every deep round log again.

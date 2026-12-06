@@ -44,7 +44,12 @@ public sealed record CapacityResult(
     CapacityLatches Latches);
 
 /// <summary>The latest background results. Immutable; replaced as a whole by each tier.</summary>
-public sealed record HealthSnapshot(FastResult? Fast, DeepResult? Deep, CapacityResult? Capacity)
+/// <param name="ServiceGeneration">
+/// Incremented in the same update that publishes a stopped service (and clears <see cref="Deep"/>). A deep round
+/// reads it together with <see cref="Fast"/> and publishes only if it is unchanged: an answer from a previous service
+/// lifetime can never be stored, whatever the interleaving of the tiers.
+/// </param>
+public sealed record HealthSnapshot(FastResult? Fast, DeepResult? Deep, CapacityResult? Capacity, int ServiceGeneration = 0)
 {
     public static readonly HealthSnapshot Empty = new(null, null, null);
 
