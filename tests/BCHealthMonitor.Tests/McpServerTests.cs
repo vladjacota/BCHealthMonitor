@@ -245,6 +245,21 @@ public class McpServerTests
         Assert.Contains("\"api_key_set\":true", config);
     }
 
+    [Theory]
+    // Single database: the one SessionDataService queries is only in the connection string.
+    [InlineData("Server=sql01;Database=BC-Prod;User Id=bc;Password=Secret3", new string[0], "\"database\":\"BC-Prod\"")]
+    // Multitenant: {database} is a placeholder; the tenant list says what is queried.
+    [InlineData("Server=sql01;Database={database};Password=Secret3", new[] { "T1", "T2" }, "\"tenant_databases\":[\"T1\",\"T2\"]")]
+    public void SqlSummary_NamesTheQueriedDatabases_WithoutCredentials(string connectionString, string[] tenants, string expected)
+    {
+        var json = JsonSerializer.Serialize(BCHealthMonitor.Mcp.NodeTools.SqlSummary(connectionString, tenants, ""));
+
+        Assert.Contains(expected, json);
+        Assert.Contains("\"server\":\"sql01\"", json);
+        Assert.DoesNotContain("Secret3", json);
+        Assert.DoesNotContain("{database}", json);
+    }
+
     [Fact]
     public async Task RecentProblems_ReturnsLoggedWarnings_NewestFirst()
     {

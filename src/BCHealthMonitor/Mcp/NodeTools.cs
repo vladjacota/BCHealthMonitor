@@ -226,16 +226,20 @@ public sealed class NodeTools(
             return new { configured = false };
         }
 
-        string? server;
+        string? server, database;
         try
         {
-            server = new SqlConnectionStringBuilder(connectionString.Replace("{database}", "x")).DataSource;
+            var parsed = new SqlConnectionStringBuilder(connectionString.Replace("{database}", "x", StringComparison.OrdinalIgnoreCase));
+            server = parsed.DataSource;
+            // Single database (no tenant list): the connection string's own database is the one queried.
+            var placeholder = connectionString.Contains("{database}", StringComparison.OrdinalIgnoreCase);
+            database = tenantDatabases is { Count: > 0 } || placeholder || string.IsNullOrEmpty(parsed.InitialCatalog) ? null : parsed.InitialCatalog;
         }
         catch (ArgumentException)
         {
-            server = null; // malformed: say so without echoing it
+            server = database = null; // malformed: say so without echoing it
         }
 
-        return new { configured = true, server, tenant_databases = tenantDatabases, application_database = applicationDatabase };
+        return new { configured = true, server, database, tenant_databases = tenantDatabases, application_database = applicationDatabase };
     }
 }

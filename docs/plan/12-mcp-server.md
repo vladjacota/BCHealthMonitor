@@ -33,7 +33,8 @@ server and Admin Center MCP only cover BC online, so on-prem has a gap.
 - `NodeTools`: the six read-only tools, `ReadOnly = true`. They reuse `EndpointAnswer` (the node headline moved
   there as `NodeState()`, shared with the status page), `HealthEvaluator`, `GetCachedState()`; no I/O.
   `get_recent_problems` reads `RecentProblems`, an in-memory Serilog sink of the last 200 warnings and errors.
-  `get_configuration` shows only the SQL server and database names, `api_key_set`, `otlp_headers_set`.
+  `get_configuration` shows only the SQL server and database names, `api_key_set`, `otlp_headers_set` (single database: the
+  connection string's own database, as `database`; multitenant: the tenant list).
 - `SchedulerControlTools`: `set_scheduler_override` (`Destructive = true`, two-step token flow through
   `RequestChangeAsync`, same as the REST endpoints) and `clear_scheduler_override` (`Destructive = true` too, after
   review: it also lifts a halt, so automatic control may restart BC without a token). `get_node_status` lists
