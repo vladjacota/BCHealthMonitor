@@ -147,6 +147,42 @@ public class McpServerTests
         Assert.True(tools["set_scheduler_override"].ProtocolTool.Annotations?.DestructiveHint);
         Assert.False(tools["set_scheduler_override"].ProtocolTool.Annotations?.ReadOnlyHint);
         Assert.False(tools["clear_scheduler_override"].ProtocolTool.Annotations?.ReadOnlyHint);
+        // Clearing also lifts a halt, so automatic control may restart BC next: clients must ask first.
+        Assert.True(tools["clear_scheduler_override"].ProtocolTool.Annotations?.DestructiveHint);
+    }
+
+    [Fact]
+    public async Task NodeStatus_WhileDraining_StillListsFailingChecks_IncludingTotalSessions()
+    {
+        var store = new HealthSnapshotStore();
+        var startup = new StartupStateService();
+        startup.MarkStartupComplete();
+        var drain = new DrainState();
+        drain.Start("BC restart for the task scheduler");
+        var settings = Enabled();
+        settings["BCInstance:Thresholds:TotalSessions:Warning"] = "100";
+        settings["BCInstance:Thresholds:TotalSessions:Max"] = "200";
+        using var app = App(settings, s =>
+        {
+            s.Remove(s.Single(d => d.ImplementationType == typeof(HealthProbeEngine)));
+            s.AddSingleton<IHealthSnapshotStore>(store);
+            s.AddSingleton<IStartupStateService>(startup);
+            s.AddSingleton<IDrainState>(drain);
+        });
+        var now = DateTimeOffset.UtcNow;
+        store.Update(_ => new HealthSnapshot(
+            new FastResult(now, true, true, 4, "BC answers (HTTP 401)"),
+            new DeepResult(now, DeepOutcome.Fail, 3, 15, "HTTP 500"),
+            new CapacityResult(now, SessionCounts.FromSql(10, 3, 240), now, null, 20, 50, 8000, 32000,
+                CapacityLatches.None with { TotalOverMax = true })));
+        await using var client = await ConnectAsync(app);
+
+        var status = await CallAsync(client, "get_node_status");
+
+        Assert.Equal("DRAINING", status.GetProperty("state").GetString());
+        var notPassing = status.GetProperty("not_passing").EnumerateArray().Select(c => c.GetProperty("check").GetString()).ToList();
+        Assert.Contains("bc_health", notPassing);
+        Assert.Contains("total_sessions", notPassing);
     }
 
     [Fact]

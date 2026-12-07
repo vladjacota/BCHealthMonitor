@@ -42,9 +42,10 @@ public sealed class SchedulerControlTools(ISchedulerControlService scheduler)
     }
 
     [McpServerTool(Name = "clear_scheduler_override", Title = "Back to automatic scheduler control",
-        ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+        ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description("Remove a manual scheduler override and a halt on this node, so automatic business-hours control " +
-                 "takes over again (which may itself restart BC later, within its own rules).")]
+                 "takes over again. With automatic restarts allowed, that control may restart BC (disconnecting every " +
+                 "user on the node) at its next check, without a confirmation token: only call after the user agreed.")]
     public async Task<object> ClearSchedulerOverride()
     {
         await scheduler.ClearOverrideAsync();

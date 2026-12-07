@@ -35,9 +35,12 @@ server and Admin Center MCP only cover BC online, so on-prem has a gap.
   `get_recent_problems` reads `RecentProblems`, an in-memory Serilog sink of the last 200 warnings and errors.
   `get_configuration` shows only the SQL server and database names, `api_key_set`, `otlp_headers_set`.
 - `SchedulerControlTools`: `set_scheduler_override` (`Destructive = true`, two-step token flow through
-  `RequestChangeAsync`, same as the REST endpoints) and `clear_scheduler_override`.
+  `RequestChangeAsync`, same as the REST endpoints) and `clear_scheduler_override` (`Destructive = true` too, after
+  review: it also lifts a halt, so automatic control may restart BC without a token). `get_node_status` lists
+  `not_passing` straight from `HealthEvaluator` (all seven checks, including total sessions), so it still explains
+  the node while starting or draining.
 - Tests (`McpServerTests`, the SDK's own MCP client in-process): off by default (404); 403 / 401 without a valid key;
-  six read-only tools marked read-only, eight with control and the override marked destructive; `get_node_status`
+  six read-only tools marked read-only, eight with control and both control tools marked destructive; `get_node_status`
   pools match the HTTP codes of `/health/client` and `/health/webservices`; `get_configuration` never contains the
   SQL password, OTLP header or API key; recent problems newest first with the exception; the two-step override.
 - Live (NMD-DEV-TST, real MCP client): tools listed with `readOnlyHint`, READY, both pools IN, SQL counts enforced,

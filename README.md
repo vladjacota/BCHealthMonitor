@@ -552,10 +552,11 @@ Investigation and design: [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md).
 
 - With `AllowControl: true` also `set_scheduler_override` (marked destructive; same two-step confirmation as
   `POST /scheduler/enable|disable`: the first call returns the client sessions a BC restart would disconnect and a
-  token, only a second call with the token restarts BC) and `clear_scheduler_override`.
+  token, only a second call with the token restarts BC) and `clear_scheduler_override` (also marked destructive: it
+  lifts a halt too, so automatic control may restart BC at its next check, without a token).
   **Where the human gate is:** the token goes back to the agent, so it confirms the restart's impact, not the
   user's consent; the consent is the MCP client's approval prompt for destructive tools. With `AllowControl` on,
-  never set your client to "always allow" `set_scheduler_override`. A change that needs no BC restart (the running
+  never set your client to "always allow" either control tool. A change that needs no BC restart (the running
   value already matches) is applied on the first call, without a token.
 - There are deliberately no tools to restart BC directly, kill sessions or run queries.
 

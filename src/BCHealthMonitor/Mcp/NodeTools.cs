@@ -45,14 +45,22 @@ public sealed class NodeTools(
             return new { pool = name, endpoint = path, @in = answer.InRotation, http_status = answer.StatusCode, reason = answer.InRotation ? null : $"{answer.State}: {answer.Reason}" };
         }
 
-        var notPassing = new[] { LbEndpoint.Aggregate, LbEndpoint.Client, LbEndpoint.WebServices }
-            .Select(e => Answer(e, snapshot, now).Result)
-            .Where(r => r != null)
-            .SelectMany(r => r!.Checks)
-            .Where(c => c.Value.Status != HealthStatus.Healthy)
-            .GroupBy(c => c.Key)
-            .Select(g => g.First())
-            .Select(c => new { check = c.Key, status = c.Value.Status.ToString(), message = c.Value.Message, value = c.Value.Value, warning = c.Value.Warning, max = c.Value.Max })
+        // Diagnostics straight from the evaluator, not from the endpoint answers: those carry no checks while starting
+        // or draining, and no endpoint uses total sessions.
+        var c = snapshot.Capacity;
+        var t = Bc.Thresholds;
+        var notPassing = new (string Name, CheckResult Check)[]
+            {
+                ("bc_health", HealthEvaluator.Bc(snapshot, now, Bc.Probes)),
+                ("cpu", HealthEvaluator.Cpu(c, t)),
+                ("memory", HealthEvaluator.Memory(c, t)),
+                ("client_sessions", HealthEvaluator.ClientSessions(c, t, now, Bc.Probes)),
+                ("client_protection", HealthEvaluator.ClientProtection(c, t, now, Bc.Probes)),
+                ("webservice_sessions", HealthEvaluator.WebServiceSessions(c, t, now, Bc.Probes)),
+                ("total_sessions", HealthEvaluator.TotalSessions(c, t, now, Bc.Probes))
+            }
+            .Where(x => x.Check.Status != HealthStatus.Healthy)
+            .Select(x => new { check = x.Name, status = x.Check.Status.ToString(), message = x.Check.Message, value = x.Check.Value, warning = x.Check.Warning, max = x.Check.Max })
             .ToList();
 
         return new

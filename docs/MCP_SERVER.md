@@ -54,7 +54,7 @@ Control (only if switched on, and behind `Server:ApiKey`; no `readOnlyHint`, `de
 | Tool | Does |
 |--|--|
 | `set_scheduler_override` | Same two-step flow as `POST /scheduler/enable|disable`: the first call returns the impact (client sessions that a BC restart would disconnect) and a token; a second call with the token restarts |
-| `clear_scheduler_override` | Same as `DELETE /scheduler/override` |
+| `clear_scheduler_override` | Same as `DELETE /scheduler/override`; also destructive, since lifting a halt lets automatic control restart BC without a token |
 
 Left out on purpose: restarting BC directly, killing sessions, arbitrary queries (same reasoning as Microsoft
 leaving disruptive Admin Center operations out).
