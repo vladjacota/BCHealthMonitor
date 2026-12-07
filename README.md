@@ -263,7 +263,12 @@ Readiness now really checks BC: 1.1.0 fell back to "Windows service running", wh
 
 `upgrade.ps1` waits up to 90 s for `/health/ready` and stops with the reason if the node is not ready. Fix that
 before upgrading the next node. Settings no longer used: `Strategy`, `TcpPort`, `HealthCheckTimeoutSeconds`,
-`Server:CacheDurationSeconds`, `Server:StartupDelaySeconds` (for health).
+`Server:CacheDurationSeconds`, `Server:StartupDelaySeconds` (for health), `Logging:ApplicationInsights`.
+
+**Metrics:** all `bc_health_*` names, labels and buckets are unchanged. The .NET-internal families that prometheus-net
+exported by default (`microsoft_aspnetcore_*`, `system_runtime_*`, `system_net_*`, `private_internaldiagnostics_*`,
+`prometheus_net_*` debug metrics) are no longer exported; `process_*`, `dotnet_collection_count_total`,
+`dotnet_total_memory_bytes` and `prometheus_net_meteradapter_instruments_connected` remain.
 
 ## Session Data Sources
 
@@ -492,6 +497,34 @@ GET http://localhost:5080/status
 | `bc_health_status` | Per endpoint (`ready`, `client`, `webservices`, `aggregate`): 1 = in rotation, 0 = out |
 | `bc_health_deep_check_failures` | Consecutive failed deep checks |
 | `bc_health_probe_latency_seconds` | Probe latency histogram by tier (`fast`, `medium`, `deep`) |
+
+Plus the basic `process_*` metrics (CPU seconds, working set, handles, threads, start time),
+`dotnet_collection_count_total`, `dotnet_total_memory_bytes`, and `prometheus_net_meteradapter_instruments_connected`
+(11 = all `bc_health` metrics wired). Since 1.2.0 the
+metrics are recorded with .NET's standard `Meter` API (meter `bc_health`); the names, labels and histogram buckets
+above are unchanged, and .NET's internal metrics are no longer exported (a scrape is ~6 KB instead of ~47 KB).
+
+### OpenTelemetry (OTLP), optional
+
+To send the same metrics and the logs to an OpenTelemetry Collector, Grafana or another OTLP backend, set:
+
+```json
+"Telemetry": {
+  "OtlpEndpoint": "http://otel-collector:4317",
+  "OtlpProtocol": "grpc",
+  "OtlpHeaders": "",
+  "ExportIntervalSeconds": 30,
+  "ExportLogs": true
+}
+```
+
+- `OtlpEndpoint` empty (default) = no OTLP export; `/metrics` works either way.
+- `OtlpProtocol`: `grpc` (usually port 4317) or `http/protobuf` (usually port 4318; the monitor adds `/v1/metrics`
+  and `/v1/logs`).
+- `OtlpHeaders`: comma-separated `key=value` pairs, e.g. `Authorization=Basic xyz` for Grafana Cloud.
+- Resource attributes: `service.name=BCHealthMonitor`, `service.instance.id` and `host.name` = the server,
+  `bc.instance` = `BCInstance:Name`.
+- No traces: the monitor makes a few small requests per probe round; the logs and the latency histogram cover them.
 
 ## Load Balancer Configuration
 

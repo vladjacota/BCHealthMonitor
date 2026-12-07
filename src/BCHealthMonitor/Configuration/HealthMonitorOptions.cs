@@ -42,6 +42,41 @@ public class HealthMonitorOptions
     public ServerOptions Server { get; set; } = new();
     public BCInstanceOptions BCInstance { get; set; } = new();
     public LoggingOptions Logging { get; set; } = new();
+    public TelemetryOptions Telemetry { get; set; } = new();
+}
+
+/// <summary>Optional OpenTelemetry (OTLP) export of the metrics and logs, e.g. to an OpenTelemetry Collector,
+/// Grafana or Azure Monitor. /metrics (Prometheus) works without it.</summary>
+public class TelemetryOptions
+{
+    /// <summary>OTLP endpoint, e.g. http://otel-collector:4317 (grpc) or http://otel-collector:4318 (http/protobuf).
+    /// Empty (default) = no OTLP export.</summary>
+    public string OtlpEndpoint { get; set; } = "";
+
+    /// <summary>"grpc" (default) or "http/protobuf".</summary>
+    public string OtlpProtocol { get; set; } = "grpc";
+
+    /// <summary>Extra headers, e.g. "Authorization=Basic xyz" (comma-separated key=value pairs).</summary>
+    public string OtlpHeaders { get; set; } = "";
+
+    /// <summary>How often metrics are pushed.</summary>
+    public int ExportIntervalSeconds { get; set; } = 30;
+
+    /// <summary>Also send the logs (everything that goes to the log file) over OTLP.</summary>
+    public bool ExportLogs { get; set; } = true;
+
+    public bool OtlpEnabled => !string.IsNullOrWhiteSpace(OtlpEndpoint);
+    public bool IsHttpProtobuf => OtlpProtocol.Trim().Equals("http/protobuf", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// <see cref="OtlpHeaders"/> as a dictionary ("a=1,b=2"); entries without '=' are ignored. Keys and values are
+    /// percent-decoded, as the OpenTelemetry SDK does for the metrics, so both signals send the same header.
+    /// </summary>
+    public Dictionary<string, string> HeaderDictionary() => OtlpHeaders
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(pair => pair.Split('=', 2, StringSplitOptions.TrimEntries))
+        .Where(kv => kv.Length == 2 && kv[0].Length > 0)
+        .ToDictionary(kv => Uri.UnescapeDataString(kv[0]), kv => Uri.UnescapeDataString(kv[1]));
 }
 
 public class ServerOptions

@@ -22,6 +22,9 @@ try
 {
     Log.Information("Starting BC Health Monitor");
 
+    // /metrics: our bc_health meter (1.1.0 names) plus basic process metrics, before anything creates a metric
+    MetricsExport.StartPrometheusBridge();
+
     // appsettings.json next to the exe/DLL, wherever it is started from. The default (current directory) silently
     // ignored the file when the DLL was run from the repo root ("dotnet src\...\BCHealthMonitor.dll"); as a Windows
     // service the content root already is the exe's folder. An explicit --contentRoot (tests) still wins.
@@ -84,10 +87,40 @@ try
                 rollingInterval: RollingInterval.Day,
                 retainedFileCountLimit: 30);
         }
+
+        // Optional OTLP log export (Telemetry:OtlpEndpoint); same content as the log file
+        var telemetry = context.Configuration.GetSection("Telemetry").Get<TelemetryOptions>() ?? new TelemetryOptions();
+        if (telemetry.OtlpEnabled && telemetry.ExportLogs)
+        {
+            var instance = context.Configuration["BCInstance:Name"] ?? "";
+            configuration.WriteTo.OpenTelemetry(otlp =>
+            {
+                otlp.Protocol = telemetry.IsHttpProtobuf
+                    ? Serilog.Sinks.OpenTelemetry.OtlpProtocol.HttpProtobuf
+                    : Serilog.Sinks.OpenTelemetry.OtlpProtocol.Grpc;
+                otlp.Endpoint = telemetry.IsHttpProtobuf ? telemetry.OtlpEndpoint.TrimEnd('/') + "/v1/logs" : telemetry.OtlpEndpoint;
+                otlp.Headers = telemetry.HeaderDictionary();
+                otlp.ResourceAttributes = new Dictionary<string, object>
+                {
+                    ["service.name"] = "BCHealthMonitor",
+                    ["service.instance.id"] = Environment.MachineName,
+                    ["host.name"] = Environment.MachineName,
+                    ["bc.instance"] = instance
+                };
+            },
+            // Only Telemetry:* counts, as for the metrics: machine-level OTEL_EXPORTER_OTLP_* variables must not send
+            // the logs to a different collector than the metrics and the startup message say.
+            ignoreEnvironment: true);
+        }
     });
 
     // Bind configuration
     builder.Services.Configure<HealthMonitorOptions>(builder.Configuration);
+
+    // Optional OTLP metric export (Telemetry:OtlpEndpoint)
+    MetricsExport.AddOtlp(builder.Services,
+        builder.Configuration.GetSection("Telemetry").Get<TelemetryOptions>() ?? new TelemetryOptions(),
+        builder.Configuration["BCInstance:Name"] ?? "");
 
     // Get server port from configuration
     var serverOptions = builder.Configuration.GetSection("Server").Get<ServerOptions>() ?? new ServerOptions();
@@ -169,6 +202,13 @@ try
     if (options.BCInstance.Strategy != HealthCheckStrategy.Auto || options.BCInstance.TcpPort != null)
     {
         Log.Warning("BCInstance:Strategy and BCInstance:TcpPort have no effect since 1.2.0 (fixed probe tiers, see docs/HEALTH_PROBES.md)");
+    }
+    if (options.Telemetry.OtlpEnabled)
+    {
+        // Headers may carry credentials: not logged.
+        Log.Information("OTLP export to {Endpoint} ({Protocol}): metrics every {Interval}s, logs {Logs}",
+            options.Telemetry.OtlpEndpoint, options.Telemetry.IsHttpProtobuf ? "http/protobuf" : "grpc",
+            options.Telemetry.ExportIntervalSeconds, options.Telemetry.ExportLogs ? "on" : "off");
     }
     if (string.IsNullOrEmpty(options.Server.ApiKey))
     {
