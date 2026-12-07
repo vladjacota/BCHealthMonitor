@@ -34,13 +34,21 @@ public class OtlpExportTests
         Assert.Null(app.Services.GetService<MeterProvider>());
     }
 
-    [Fact]
-    public async Task Endpoint_SendsMetricsAndLogs_OverHttpProtobuf_WithHeaders()
+    [Theory]
+    // http/protobuf: the monitor adds the signal paths. grpc (the default): HTTP/2 without TLS, gRPC service paths.
+    [InlineData("http/protobuf", "/v1/metrics", "/v1/logs")]
+    [InlineData("grpc", "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export",
+        "/opentelemetry.proto.collector.logs.v1.LogsService/Export")]
+    public async Task Endpoint_SendsMetricsAndLogs_WithHeaders(string protocol, string metricsPath, string logsPath)
     {
-        // A fake OTLP receiver: records the path and Authorization header of every export request.
+        // A fake OTLP receiver: records the path and Authorization header of every export request (the answer
+        // doesn't need to be valid OTLP; only the arrival is checked).
         var received = new ConcurrentQueue<(string Path, string Auth)>();
         var receiverBuilder = WebApplication.CreateSlimBuilder();
-        receiverBuilder.WebHost.UseUrls("http://127.0.0.1:0");
+        receiverBuilder.WebHost.ConfigureKestrel(k => k.Listen(System.Net.IPAddress.Loopback, 0, listen =>
+            listen.Protocols = protocol == "grpc"
+                ? Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http2
+                : Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http1));
         await using var receiver = receiverBuilder.Build();
         receiver.MapPost("/{**path}", (HttpRequest request) =>
         {
@@ -53,19 +61,21 @@ public class OtlpExportTests
         using var app = Monitor(new()
         {
             ["Telemetry:OtlpEndpoint"] = endpoint,
-            ["Telemetry:OtlpProtocol"] = "http/protobuf",
+            ["Telemetry:OtlpProtocol"] = protocol,
             ["Telemetry:OtlpHeaders"] = "Authorization=Bearer test-token",
             ["Telemetry:ExportIntervalSeconds"] = "1"
         });
         _ = app.CreateClient(); // starts the host: probes run, metrics and logs flow
 
-        for (var i = 0; i < 100 && !(received.Any(r => r.Path == "/v1/metrics") && received.Any(r => r.Path == "/v1/logs")); i++)
+        for (var i = 0; i < 100 && !(received.Any(r => r.Path == metricsPath) && received.Any(r => r.Path == logsPath)); i++)
         {
             await Task.Delay(200, Ct);
         }
 
-        Assert.Contains(received, r => r.Path == "/v1/metrics" && r.Auth == "Bearer test-token");
-        Assert.Contains(received, r => r.Path == "/v1/logs" && r.Auth == "Bearer test-token");
+        Assert.True(received.Any(r => r.Path == metricsPath && r.Auth == "Bearer test-token"),
+            $"no metrics export; received: {string.Join(", ", received.Select(r => r.Path).Distinct())}");
+        Assert.True(received.Any(r => r.Path == logsPath && r.Auth == "Bearer test-token"),
+            $"no logs export; received: {string.Join(", ", received.Select(r => r.Path).Distinct())}");
         await receiver.StopAsync(Ct);
     }
 

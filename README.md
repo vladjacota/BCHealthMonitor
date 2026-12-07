@@ -263,7 +263,12 @@ Readiness now really checks BC: 1.1.0 fell back to "Windows service running", wh
 
 `upgrade.ps1` waits up to 90 s for `/health/ready` and stops with the reason if the node is not ready. Fix that
 before upgrading the next node. Settings no longer used: `Strategy`, `TcpPort`, `HealthCheckTimeoutSeconds`,
-`Server:CacheDurationSeconds`, `Server:StartupDelaySeconds` (for health).
+`Server:CacheDurationSeconds`, `Server:StartupDelaySeconds` (for health), `Logging:ApplicationInsights`.
+
+**Metrics:** all `bc_health_*` names, labels and buckets are unchanged. The .NET-internal families that prometheus-net
+exported by default (`microsoft_aspnetcore_*`, `system_runtime_*`, `system_net_*`, `private_internaldiagnostics_*`,
+`prometheus_net_*` debug metrics) are no longer exported; `process_*`, `dotnet_collection_count_total`,
+`dotnet_total_memory_bytes` and `prometheus_net_meteradapter_instruments_connected` remain.
 
 ## Session Data Sources
 
@@ -493,7 +498,9 @@ GET http://localhost:5080/status
 | `bc_health_deep_check_failures` | Consecutive failed deep checks |
 | `bc_health_probe_latency_seconds` | Probe latency histogram by tier (`fast`, `medium`, `deep`) |
 
-Plus the basic `process_*` metrics (CPU seconds, working set, handles, threads, start time). Since 1.2.0 the
+Plus the basic `process_*` metrics (CPU seconds, working set, handles, threads, start time),
+`dotnet_collection_count_total`, `dotnet_total_memory_bytes`, and `prometheus_net_meteradapter_instruments_connected`
+(11 = all `bc_health` metrics wired). Since 1.2.0 the
 metrics are recorded with .NET's standard `Meter` API (meter `bc_health`); the names, labels and histogram buckets
 above are unchanged, and .NET's internal metrics are no longer exported (a scrape is ~6 KB instead of ~47 KB).
 

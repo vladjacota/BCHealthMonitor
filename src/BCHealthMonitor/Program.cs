@@ -200,6 +200,13 @@ try
     {
         Log.Warning("BCInstance:Strategy and BCInstance:TcpPort have no effect since 1.2.0 (fixed probe tiers, see docs/HEALTH_PROBES.md)");
     }
+    if (options.Telemetry.OtlpEnabled)
+    {
+        // Headers may carry credentials: not logged.
+        Log.Information("OTLP export to {Endpoint} ({Protocol}): metrics every {Interval}s, logs {Logs}",
+            options.Telemetry.OtlpEndpoint, options.Telemetry.IsHttpProtobuf ? "http/protobuf" : "grpc",
+            options.Telemetry.ExportIntervalSeconds, options.Telemetry.ExportLogs ? "on" : "off");
+    }
     if (string.IsNullOrEmpty(options.Server.ApiKey))
     {
         Log.Warning("Server:ApiKey is not set: scheduler control endpoints (POST/DELETE /scheduler/...) are disabled");
