@@ -1,6 +1,6 @@
 # 12 - MCP server
 
-**Status:** In review (investigation: `docs/MCP_SERVER.md`)
+**Status:** In review (PR #13; investigation: `docs/MCP_SERVER.md`)
 
 ## Goal
 Let AI agents (Claude Code, Copilot, BC agents) ask an on-premises node "how is BC doing?". Microsoft's BC MCP
