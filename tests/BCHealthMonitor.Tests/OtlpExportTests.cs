@@ -92,6 +92,57 @@ public class OtlpExportTests
     }
 
     [Theory]
+    [InlineData("http/protobuf", "/v1/metrics", "/v1/logs")]
+    [InlineData("grpc", "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export",
+        "/opentelemetry.proto.collector.logs.v1.LogsService/Export")]
+    public async Task NoConfiguredHeaders_NoHeadersFromTheEnvironment(string protocol, string metricsPath, string logsPath)
+    {
+        // Copilot review on PR #12: with Telemetry:OtlpHeaders empty, the metrics exporter took OTEL_EXPORTER_OTLP_HEADERS
+        // from the machine and could send someone else's token to the configured collector.
+        var received = new ConcurrentQueue<(string Path, string Auth)>();
+        var receiverBuilder = WebApplication.CreateSlimBuilder();
+        receiverBuilder.WebHost.ConfigureKestrel(k => k.Listen(System.Net.IPAddress.Loopback, 0, listen =>
+            listen.Protocols = protocol == "grpc"
+                ? Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http2
+                : Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http1));
+        await using var receiver = receiverBuilder.Build();
+        receiver.MapPost("/{**path}", (HttpRequest request) =>
+        {
+            received.Enqueue((request.Path.Value ?? "", request.Headers.Authorization.ToString()));
+            return Results.Ok();
+        });
+        await receiver.StartAsync(Ct);
+
+        const string headersVariable = "OTEL_EXPORTER_OTLP_HEADERS";
+        var previous = Environment.GetEnvironmentVariable(headersVariable);
+        Environment.SetEnvironmentVariable(headersVariable, "Authorization=Bearer env-secret");
+        try
+        {
+            using var app = Monitor(new()
+            {
+                ["Telemetry:OtlpEndpoint"] = receiver.Urls.Single(),
+                ["Telemetry:OtlpProtocol"] = protocol,
+                ["Telemetry:ExportIntervalSeconds"] = "1"
+            });
+            _ = app.CreateClient();
+
+            for (var i = 0; i < 100 && !(received.Any(r => r.Path == metricsPath) && received.Any(r => r.Path == logsPath)); i++)
+            {
+                await Task.Delay(200, Ct);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(headersVariable, previous);
+        }
+
+        Assert.Contains(received, r => r.Path == metricsPath);
+        Assert.Contains(received, r => r.Path == logsPath);
+        Assert.All(received, r => Assert.Equal("", r.Auth));
+        await receiver.StopAsync(Ct);
+    }
+
+    [Theory]
     [InlineData("Authorization=Basic abc, X-Scope=team1", 2)]
     [InlineData("", 0)]
     [InlineData("garbage,=x,a=b=c", 1)]

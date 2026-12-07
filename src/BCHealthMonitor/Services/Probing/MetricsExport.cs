@@ -62,9 +62,8 @@ public static class MetricsExport
         exporter.Endpoint = telemetry.IsHttpProtobuf
             ? new Uri(telemetry.OtlpEndpoint.TrimEnd('/') + httpPath)
             : new Uri(telemetry.OtlpEndpoint);
-        if (!string.IsNullOrWhiteSpace(telemetry.OtlpHeaders))
-        {
-            exporter.Headers = telemetry.OtlpHeaders;
-        }
+        // Always set: left alone, the SDK keeps headers from OTEL_EXPORTER_OTLP_HEADERS, which could send a token meant
+        // for another system to this collector (the logs ignore the environment too).
+        exporter.Headers = string.IsNullOrWhiteSpace(telemetry.OtlpHeaders) ? null : telemetry.OtlpHeaders;
     }
 }
