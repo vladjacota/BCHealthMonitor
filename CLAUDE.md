@@ -16,6 +16,8 @@ It can also turn the BC task scheduler on/off around business hours.
   - `Services/` - `HealthCheckService` (answers from the probe snapshot), `SessionDataService` (SQL -> perf counter
     fallback), `SchedulerControlService` + `SchedulerBackgroundService` (scheduler control with BC
     restarts), `SystemMetricsService` (CPU/memory)
+  - `Mcp/` - MCP server at `/mcp` (`NodeTools` read-only, `SchedulerControlTools` only with `Mcp:AllowControl`),
+    behind `Server:ApiKey`; tools reuse `EndpointAnswer` / `HealthEvaluator` so they say what the LB sees
   - `Endpoints/` - `/health*`, `/scheduler*`, `/metrics`, `/status` (`StatusPage` renders it). `/health*` and
     `/status` do no I/O (memory only; keep it that way). `GET /scheduler` does read the settings file on purpose
     (`GetStateAsync`, cached 5 s).

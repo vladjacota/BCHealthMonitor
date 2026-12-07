@@ -28,6 +28,7 @@
 
     <!-- Data access -->
     <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
 
     <!-- Windows specific -->
     <PackageReference Include="System.Diagnostics.PerformanceCounter" Version="10.0.15" />

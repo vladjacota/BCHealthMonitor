@@ -17,9 +17,9 @@ acceptance criteria, how to verify, and decisions that need the owner. A step fi
 | 07 | [One robust PowerShell runner](07-powershell-runner.md) | Done | #5 |
 | 08 | [Version detection + ServiceName](08-version-servicename.md) | Done | #8 |
 | 09 | [Fast, truthful probes (HAProxy, NetScaler)](09-probe-timeouts.md) | Done | #9 |
-| 10 | [Status page + small fixes](10-small-fixes.md) | In review | #10 |
-| 11 | [OpenTelemetry + built-in health checks](11-otel-healthchecks.md) | In review | #12 |
-| 12 | [MCP server](12-mcp-server.md) | Todo | |
+| 10 | [Status page + small fixes](10-small-fixes.md) | Done | #10, #11 |
+| 11 | [OpenTelemetry + built-in health checks](11-otel-healthchecks.md) | Done | #12 |
+| 12 | [MCP server](12-mcp-server.md) | In review | #13 |
 
 Statuses: Todo, Todo - needs decision, In progress, In review, Done.
 

@@ -13,15 +13,21 @@ public sealed class ApiKeyFilter : IEndpointFilter
 {
     public const string HeaderName = "X-Api-Key";
 
-    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
+        Reject(context.HttpContext, "Control endpoints") ?? await next(context);
+
+    /// <summary>
+    /// The answer for a request without a valid key (403 when no key is configured, 401 when missing or wrong), or
+    /// null when the key matches. Shared by the control endpoints and /mcp.
+    /// </summary>
+    public static IResult? Reject(HttpContext http, string what)
     {
-        var http = context.HttpContext;
         var configured = http.RequestServices.GetRequiredService<IOptions<HealthMonitorOptions>>().Value.Server.ApiKey;
 
         if (string.IsNullOrEmpty(configured))
         {
             return Results.Json(
-                new { error = "Control endpoints are disabled", hint = "Set Server:ApiKey in appsettings.json to enable them" },
+                new { error = $"{what} are disabled", hint = "Set Server:ApiKey in appsettings.json to enable them" },
                 statusCode: StatusCodes.Status403Forbidden);
         }
 
@@ -35,7 +41,7 @@ public sealed class ApiKeyFilter : IEndpointFilter
                 statusCode: StatusCodes.Status401Unauthorized);
         }
 
-        return await next(context);
+        return null;
     }
 
     /// <summary>Constant-time comparison (hashes first, so length differences don't leak either).</summary>

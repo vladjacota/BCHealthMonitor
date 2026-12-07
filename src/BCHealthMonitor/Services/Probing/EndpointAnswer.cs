@@ -18,6 +18,21 @@ public sealed record EndpointAnswer(int StatusCode, string State, string Reason,
     public bool InRotation => StatusCode == 200;
 
     /// <summary>
+    /// The node's headline from the /health/ready answer, as the status page and the MCP tools show it:
+    /// STARTING, DRAINING, READY or NOT READY, with the reason.
+    /// </summary>
+    public (string State, string Reason) NodeState() =>
+    (
+        State switch
+        {
+            "Starting" => "STARTING",
+            "Draining" => "DRAINING",
+            _ => InRotation ? "READY" : "NOT READY"
+        },
+        Result?.Checks.GetValueOrDefault("bc_health")?.Message ?? Reason
+    );
+
+    /// <summary>
     /// The one decision used by the endpoints, the status gauges and the status page: starting, then draining, then
     /// the evaluator. Pure.
     /// </summary>

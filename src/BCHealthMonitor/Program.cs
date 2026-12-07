@@ -61,7 +61,9 @@ try
             .MinimumLevel.Override("System.Net.Http", LogEventLevel.Warning)
             .Enrich.FromLogContext()
             .Enrich.WithProperty("MachineName", Environment.MachineName)
-            .WriteTo.Console();
+            .WriteTo.Console()
+            // Last warnings and errors in memory, for the MCP tool get_recent_problems
+            .WriteTo.Sink(RecentProblems.Instance, LogEventLevel.Warning);
 
         if (loggingOptions.EventLog)
         {
@@ -116,6 +118,10 @@ try
 
     // Bind configuration
     builder.Services.Configure<HealthMonitorOptions>(builder.Configuration);
+
+    // Optional MCP server at /mcp (Mcp:Enabled), behind Server:ApiKey
+    var mcpOptions = builder.Configuration.GetSection("Mcp").Get<McpOptions>() ?? new McpOptions();
+    BCHealthMonitor.Mcp.McpSetup.AddMcp(builder.Services, mcpOptions);
 
     // Optional OTLP metric export (Telemetry:OtlpEndpoint)
     MetricsExport.AddOtlp(builder.Services,
@@ -221,6 +227,13 @@ try
     app.MapSchedulerEndpoints();
     app.MapMetricsEndpoints();
     app.MapStatusEndpoints();
+    BCHealthMonitor.Mcp.McpSetup.MapMcp(app, mcpOptions);
+    if (mcpOptions.Enabled)
+    {
+        Log.Information("MCP server at {Path} ({Tools}){KeyWarning}", BCHealthMonitor.Mcp.McpSetup.Path,
+            mcpOptions.AllowControl ? "read-only and scheduler control tools" : "read-only tools",
+            string.IsNullOrEmpty(options.Server.ApiKey) ? ": Server:ApiKey is not set, so every MCP call is refused" : "");
+    }
 
     // Root redirect to status page
     app.MapGet("/", () => Results.Redirect("/status"));
