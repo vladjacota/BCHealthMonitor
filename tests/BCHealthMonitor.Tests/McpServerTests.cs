@@ -131,6 +131,8 @@ public class McpServerTests
             ["get_bc_status", "get_capacity", "get_configuration", "get_node_status", "get_recent_problems", "get_scheduler_state"],
             tools.Select(t => t.Name).Order());
         Assert.All(tools, t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint, t.Name));
+        // Explicitly not destructive: some clients prompt on destructiveHint even when readOnlyHint is set.
+        Assert.All(tools, t => Assert.False(t.ProtocolTool.Annotations?.DestructiveHint ?? true, t.Name));
     }
 
     [Fact]

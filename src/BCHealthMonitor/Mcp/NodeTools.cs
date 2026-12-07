@@ -28,7 +28,7 @@ public sealed class NodeTools(
     private EndpointAnswer Answer(LbEndpoint endpoint, HealthSnapshot snapshot, DateTimeOffset now) =>
         EndpointAnswer.For(endpoint, snapshot, now, Bc, startup.IsStartupComplete, drain.Reason);
 
-    [McpServerTool(Name = "get_node_status", Title = "Node status", ReadOnly = true, Idempotent = true, OpenWorld = false)]
+    [McpServerTool(Name = "get_node_status", Title = "Node status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Is this Business Central node taking traffic, and if not, why? Returns READY / NOT READY / STARTING / " +
                  "DRAINING with the reason, whether it is IN or OUT of the web client and web services load-balancer " +
                  "pools (with the reason), how old the probe data is, and every check that is not passing. " +
@@ -72,7 +72,7 @@ public sealed class NodeTools(
         };
     }
 
-    [McpServerTool(Name = "get_capacity", Title = "Session capacity", ReadOnly = true, Idempotent = true, OpenWorld = false)]
+    [McpServerTool(Name = "get_capacity", Title = "Session capacity", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("How close is this node to being taken out of a pool for capacity? Client, web service and total " +
                  "sessions against their Warning and Max thresholds, where the counts come from (SQL, or the performance " +
                  "counter fallback, which only warns), and CPU and memory (warn-only).")]
@@ -101,7 +101,7 @@ public sealed class NodeTools(
         };
     }
 
-    [McpServerTool(Name = "get_bc_status", Title = "Business Central status", ReadOnly = true, Idempotent = true, OpenWorld = false)]
+    [McpServerTool(Name = "get_bc_status", Title = "Business Central status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Is the Business Central service tier running and serving requests? The fast probe (service state and " +
                  "an anonymous request to the instance's own URL, every 2 s) and the deep check (an authenticated request, " +
                  "every 30 s while passing): result, detail, consecutive failures, age and latency; plus the BC version.")]
@@ -136,7 +136,7 @@ public sealed class NodeTools(
         };
     }
 
-    [McpServerTool(Name = "get_scheduler_state", Title = "Task scheduler state", ReadOnly = true, Idempotent = true, OpenWorld = false)]
+    [McpServerTool(Name = "get_scheduler_state", Title = "Task scheduler state", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("The BC task scheduler on this node: the value the running service uses (or that it is not verified), " +
                  "what it should be (business hours or an override), whether a BC restart is pending to get there, " +
                  "whether automatic control is halted, a restart in progress, restarts in the last 24 hours, and the reason.")]
@@ -162,7 +162,7 @@ public sealed class NodeTools(
         };
     }
 
-    [McpServerTool(Name = "get_recent_problems", Title = "Recent warnings and errors", ReadOnly = true, Idempotent = true, OpenWorld = false)]
+    [McpServerTool(Name = "get_recent_problems", Title = "Recent warnings and errors", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("The monitor's most recent warnings and errors, newest first (kept in memory since the monitor started; " +
                  "the log file has the full history). Explains why the node went out of rotation, why a restart was " +
                  "blocked, which session source failed, and so on.")]
@@ -177,7 +177,7 @@ public sealed class NodeTools(
         return new { count = problems.Count, problems };
     }
 
-    [McpServerTool(Name = "get_configuration", Title = "Monitor configuration", ReadOnly = true, Idempotent = true, OpenWorld = false)]
+    [McpServerTool(Name = "get_configuration", Title = "Monitor configuration", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("The monitor's effective settings for this node: instance and URL, probe intervals and timeouts, " +
                  "session/CPU/memory thresholds, scheduler business hours and restart rules. Never includes secrets " +
                  "(API key, SQL connection string, OTLP headers).")]
