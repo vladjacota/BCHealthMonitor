@@ -1,6 +1,6 @@
 # 12 - MCP server
 
-**Status:** In review (PR #13; investigation: `docs/MCP_SERVER.md`)
+**Status:** Done (PR #13, review follow-up PR #14; investigation: `docs/MCP_SERVER.md`)
 
 ## Goal
 Let AI agents (Claude Code, Copilot, BC agents) ask an on-premises node "how is BC doing?". Microsoft's BC MCP
@@ -46,3 +46,11 @@ server and Admin Center MCP only cover BC online, so on-prem has a gap.
   SQL password, OTLP header or API key; recent problems newest first with the exception; the two-step override.
 - Live (NMD-DEV-TST, real MCP client): tools listed with `readOnlyHint`, READY, both pools IN, SQL counts enforced,
   memory warning shown; 6-13 ms per tool call.
+- Code review after the merge (PR #14), each with a test that failed first:
+  - The SDK logged three Information lines per tool call: `ModelContextProtocol` is now at Warning, like `Microsoft`.
+  - Bad API keys (no key needed to send them) logged one warning each, so a burst pushed every real problem out of
+    `get_recent_problems`: `RejectedKeyLog` keeps it to one warning a minute with the count of the rest (also for
+    the control endpoints).
+  - `not_passing` entries carry `affects_pools`; total sessions, CPU and memory say they are information only.
+  - The "capacity enforced" rule is one function, `HealthEvaluator.CapacityEnforced`, used by the evaluator and
+    `get_capacity`.

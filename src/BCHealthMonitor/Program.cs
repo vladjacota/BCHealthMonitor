@@ -14,6 +14,7 @@ Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
     .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
     .MinimumLevel.Override("System.Net.Http", LogEventLevel.Warning)
+    .MinimumLevel.Override("ModelContextProtocol", LogEventLevel.Warning)
     .Enrich.FromLogContext()
     .WriteTo.Console()
     .CreateBootstrapLogger();
@@ -59,6 +60,8 @@ try
             .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
             // IHttpClientFactory logs every request (and failures with full stack traces) under System.Net.Http.*
             .MinimumLevel.Override("System.Net.Http", LogEventLevel.Warning)
+            // The MCP SDK logs three lines per tool call at Information: an agent polling would bury the real log
+            .MinimumLevel.Override("ModelContextProtocol", LogEventLevel.Warning)
             .Enrich.FromLogContext()
             .Enrich.WithProperty("MachineName", Environment.MachineName)
             .WriteTo.Console()
@@ -184,6 +187,7 @@ try
     builder.Services.AddHostedService(sp => sp.GetRequiredService<SystemMetricsService>());
     builder.Services.AddSingleton(TimeProvider.System);
     builder.Services.AddSingleton<IDrainState, DrainState>();
+    builder.Services.AddSingleton<RejectedKeyLog>();
     builder.Services.AddSingleton<ISchedulerStateStore, SchedulerStateStore>();
     builder.Services.AddSingleton<IBcServiceControl, BcServiceControl>();
     builder.Services.AddSingleton<RestartExecutor>();

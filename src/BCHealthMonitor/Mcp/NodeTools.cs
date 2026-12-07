@@ -49,18 +49,30 @@ public sealed class NodeTools(
         // or draining, and no endpoint uses total sessions.
         var c = snapshot.Capacity;
         var t = Bc.Thresholds;
-        var notPassing = new (string Name, CheckResult Check)[]
+        // affects_pools: which pools the check can take the node out of (as HealthEvaluator composes them).
+        string[] both = ["web client", "web services"], client = ["web client"], webServices = ["web services"], none = [];
+        var notPassing = new (string Name, CheckResult Check, string[] Pools)[]
             {
-                ("bc_health", HealthEvaluator.Bc(snapshot, now, Bc.Probes)),
-                ("cpu", HealthEvaluator.Cpu(c, t)),
-                ("memory", HealthEvaluator.Memory(c, t)),
-                ("client_sessions", HealthEvaluator.ClientSessions(c, t, now, Bc.Probes)),
-                ("client_protection", HealthEvaluator.ClientProtection(c, t, now, Bc.Probes)),
-                ("webservice_sessions", HealthEvaluator.WebServiceSessions(c, t, now, Bc.Probes)),
-                ("total_sessions", HealthEvaluator.TotalSessions(c, t, now, Bc.Probes))
+                ("bc_health", HealthEvaluator.Bc(snapshot, now, Bc.Probes), both),
+                ("cpu", HealthEvaluator.Cpu(c, t), none),
+                ("memory", HealthEvaluator.Memory(c, t), none),
+                ("client_sessions", HealthEvaluator.ClientSessions(c, t, now, Bc.Probes), client),
+                ("client_protection", HealthEvaluator.ClientProtection(c, t, now, Bc.Probes), webServices),
+                ("webservice_sessions", HealthEvaluator.WebServiceSessions(c, t, now, Bc.Probes), webServices),
+                ("total_sessions", HealthEvaluator.TotalSessions(c, t, now, Bc.Probes), none)
             }
             .Where(x => x.Check.Status != HealthStatus.Healthy)
-            .Select(x => new { check = x.Name, status = x.Check.Status.ToString(), message = x.Check.Message, value = x.Check.Value, warning = x.Check.Warning, max = x.Check.Max })
+            .Select(x => new
+            {
+                check = x.Name,
+                status = x.Check.Status.ToString(),
+                message = x.Check.Message,
+                value = x.Check.Value,
+                warning = x.Check.Warning,
+                max = x.Check.Max,
+                affects_pools = x.Pools,
+                note = x.Pools.Length == 0 ? "information only: this check never takes the node out of a pool" : null
+            })
             .ToList();
 
         return new
@@ -96,7 +108,7 @@ public sealed class NodeTools(
         return new
         {
             source = c?.Sessions?.Source,
-            capacity_enforced = c?.Sessions?.Source == "sql" && c.SqlCountsAt is { } at && now - at <= TimeSpan.FromSeconds(Bc.Probes.SessionCountsMaxAgeSeconds),
+            capacity_enforced = HealthEvaluator.CapacityEnforced(c, now, Bc.Probes),
             sql_counts_age_seconds = c?.SqlCountsAt is { } sqlAt ? Math.Round((now - sqlAt).TotalSeconds, 1) : (double?)null,
             session_error = c?.SessionError,
             client_sessions = Check(HealthEvaluator.ClientSessions(c, t, now, Bc.Probes)),
