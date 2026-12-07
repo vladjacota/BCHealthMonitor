@@ -1,6 +1,6 @@
 # 11 - OpenTelemetry + built-in health checks
 
-**Status:** In review (PR #12)
+**Status:** Done (PR #12)
 
 ## Goal (original)
 Use platform building blocks instead of custom ones: `Microsoft.Extensions.Diagnostics.HealthChecks`, and

@@ -1,6 +1,6 @@
 # 10 - Status page + small fixes
 
-**Status:** In review (spike: `docs/STATUS_PAGE.md`)
+**Status:** Done (spike: `docs/STATUS_PAGE.md`)
 
 ## Status page (from the spike)
 - **Speed:** `/status` and `/health/details` do no I/O. The scheduler state they show comes from a snapshot the
