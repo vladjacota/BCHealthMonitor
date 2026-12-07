@@ -58,18 +58,30 @@ public class OtlpExportTests
         await receiver.StartAsync(Ct);
         var endpoint = receiver.Urls.Single();
 
-        using var app = Monitor(new()
+        // Copilot review on PR #12: a machine-level OTLP variable must not redirect the logs away from the configured
+        // collector (the metrics ignore it), and percent-encoded headers must reach both signals decoded.
+        const string logsEndpointVariable = "OTEL_EXPORTER_OTLP_ENDPOINT";
+        var previous = Environment.GetEnvironmentVariable(logsEndpointVariable);
+        Environment.SetEnvironmentVariable(logsEndpointVariable, "http://127.0.0.1:1/elsewhere");
+        try
         {
-            ["Telemetry:OtlpEndpoint"] = endpoint,
-            ["Telemetry:OtlpProtocol"] = protocol,
-            ["Telemetry:OtlpHeaders"] = "Authorization=Bearer test-token",
-            ["Telemetry:ExportIntervalSeconds"] = "1"
-        });
-        _ = app.CreateClient(); // starts the host: probes run, metrics and logs flow
+            using var app = Monitor(new()
+            {
+                ["Telemetry:OtlpEndpoint"] = endpoint,
+                ["Telemetry:OtlpProtocol"] = protocol,
+                ["Telemetry:OtlpHeaders"] = "Authorization=Bearer%20test-token",
+                ["Telemetry:ExportIntervalSeconds"] = "1"
+            });
+            _ = app.CreateClient(); // starts the host: probes run, metrics and logs flow
 
-        for (var i = 0; i < 100 && !(received.Any(r => r.Path == metricsPath) && received.Any(r => r.Path == logsPath)); i++)
+            for (var i = 0; i < 100 && !(received.Any(r => r.Path == metricsPath) && received.Any(r => r.Path == logsPath)); i++)
+            {
+                await Task.Delay(200, Ct);
+            }
+        }
+        finally
         {
-            await Task.Delay(200, Ct);
+            Environment.SetEnvironmentVariable(logsEndpointVariable, previous);
         }
 
         Assert.True(received.Any(r => r.Path == metricsPath && r.Auth == "Bearer test-token"),
@@ -83,12 +95,13 @@ public class OtlpExportTests
     [InlineData("Authorization=Basic abc, X-Scope=team1", 2)]
     [InlineData("", 0)]
     [InlineData("garbage,=x,a=b=c", 1)]
+    [InlineData("Authorization=Basic%20abc", 1)]   // percent-encoded, decoded like the OpenTelemetry SDK does
     public void Headers_ParseKeyValuePairs(string headers, int count)
     {
         var parsed = new TelemetryOptions { OtlpHeaders = headers }.HeaderDictionary();
 
         Assert.Equal(count, parsed.Count);
-        if (headers.StartsWith("Authorization"))
+        if (headers.StartsWith("Authorization", StringComparison.Ordinal))
         {
             Assert.Equal("Basic abc", parsed["Authorization"]);
         }

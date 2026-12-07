@@ -68,12 +68,15 @@ public class TelemetryOptions
     public bool OtlpEnabled => !string.IsNullOrWhiteSpace(OtlpEndpoint);
     public bool IsHttpProtobuf => OtlpProtocol.Trim().Equals("http/protobuf", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary><see cref="OtlpHeaders"/> as a dictionary ("a=1,b=2"); entries without '=' are ignored.</summary>
+    /// <summary>
+    /// <see cref="OtlpHeaders"/> as a dictionary ("a=1,b=2"); entries without '=' are ignored. Keys and values are
+    /// percent-decoded, as the OpenTelemetry SDK does for the metrics, so both signals send the same header.
+    /// </summary>
     public Dictionary<string, string> HeaderDictionary() => OtlpHeaders
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Select(pair => pair.Split('=', 2, StringSplitOptions.TrimEntries))
         .Where(kv => kv.Length == 2 && kv[0].Length > 0)
-        .ToDictionary(kv => kv[0], kv => kv[1]);
+        .ToDictionary(kv => Uri.UnescapeDataString(kv[0]), kv => Uri.UnescapeDataString(kv[1]));
 }
 
 public class ServerOptions

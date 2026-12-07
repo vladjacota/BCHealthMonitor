@@ -107,7 +107,10 @@ try
                     ["host.name"] = Environment.MachineName,
                     ["bc.instance"] = instance
                 };
-            });
+            },
+            // Only Telemetry:* counts, as for the metrics: machine-level OTEL_EXPORTER_OTLP_* variables must not send
+            // the logs to a different collector than the metrics and the startup message say.
+            ignoreEnvironment: true);
         }
     });
 
