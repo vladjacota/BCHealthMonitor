@@ -42,11 +42,10 @@ public class SessionSourceTests
     {
         var counts = SessionDataService.AllFailed(
             SessionCounts.Empty("sql", "No SQL connection string configured"),
-            SessionCounts.Empty("api", "API returned NotFound"),
             SessionCounts.Empty("perfcounter", "Performance counter for instance 'X' not found"));
 
         Assert.False(counts.IsValid);
-        Assert.Equal("No session source: SQL: No SQL connection string configured; BC API: API returned NotFound; " +
+        Assert.Equal("No session source: SQL: No SQL connection string configured; " +
                      "performance counter: Performance counter for instance 'X' not found", counts.ErrorMessage);
     }
 }

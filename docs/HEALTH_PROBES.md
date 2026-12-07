@@ -100,9 +100,9 @@ IIS ARR 30 s; Azure Application Gateway 30 s / 30 s x 3.
     NetScaler. A BC that only *times out* (slow, alive) counts as down after 2 timeouts in a row (~5 s). A BC that
     answers but stops serving requests (deep check) is detected within ~34 s (30 s deep interval + 2 s retry).
 
-12. **Capacity 503s only on SQL-sourced counts** (or the last good SQL value, at most 60 s old). The fallbacks
-    (BC API, performance counter) count every session as a client session, and during a SQL outage every node falls
-    back at the same moment: with them, capacity checks only warn.
+12. **Capacity 503s only on SQL-sourced counts** (or the last good SQL value, at most 60 s old). The fallback
+    (performance counter) counts every session as a client session, and during a SQL outage every node falls
+    back at the same moment: with it, capacity checks only warn.
 13. **The restart executor never trusts an earlier result:** after the service is Running it probes BC directly
     until a fresh deep check passes.
 

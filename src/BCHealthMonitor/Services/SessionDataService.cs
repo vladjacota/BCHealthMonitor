@@ -1,5 +1,3 @@
-using System.Net.Http.Headers;
-using System.Text.Json;
 using BCHealthMonitor.Configuration;
 using BCHealthMonitor.Models;
 using Microsoft.Data.SqlClient;
@@ -21,17 +19,14 @@ public class SessionDataService : ISessionDataService
 {
     private readonly ILogger<SessionDataService> _logger;
     private readonly HealthMonitorOptions _options;
-    private readonly HttpClient _httpClient;
     private readonly string _instanceName;
 
     public SessionDataService(
         ILogger<SessionDataService> logger,
-        IOptions<HealthMonitorOptions> options,
-        IHttpClientFactory httpClientFactory)
+        IOptions<HealthMonitorOptions> options)
     {
         _logger = logger;
         _options = options.Value;
-        _httpClient = httpClientFactory.CreateClient("BCApi");
         _instanceName = _options.BCInstance.Name;
     }
 
@@ -46,16 +41,7 @@ public class SessionDataService : ISessionDataService
             return sql;
         }
 
-        // Fallback to BC API
-        var api = await TryGetFromApiAsync();
-        if (api.IsValid)
-        {
-            _logger.LogDebug("Session counts from API: {Total} total ({WebClient} web client, {WebService} web service, {Background} background)",
-                api.Total, api.WebClient, api.WebService, api.Background);
-            return api;
-        }
-
-        // Last resort: Performance counters (total only)
+        // Fallback: Performance counters (total only)
         var perf = await TryGetFromPerfCounterAsync();
         if (perf.IsValid)
         {
@@ -63,13 +49,13 @@ public class SessionDataService : ISessionDataService
             return perf;
         }
 
-        var failed = AllFailed(sql, api, perf);
+        var failed = AllFailed(sql, perf);
         _logger.LogDebug("{Error}", failed.ErrorMessage); // the probe engine logs changes, not every round
         return failed;
     }
 
     /// <summary>No source delivered: say why for each one (the status page and the log show this text).</summary>
-    public static SessionCounts AllFailed(SessionCounts sql, SessionCounts api, SessionCounts perf)
+    public static SessionCounts AllFailed(SessionCounts sql, SessionCounts perf)
     {
         static string Reason(SessionCounts c)
         {
@@ -78,7 +64,7 @@ public class SessionDataService : ISessionDataService
         }
 
         return SessionCounts.Empty("none",
-            $"No session source: SQL: {Reason(sql)}; BC API: {Reason(api)}; performance counter: {Reason(perf)}");
+            $"No session source: SQL: {Reason(sql)}; performance counter: {Reason(perf)}");
     }
 
     private async Task<SessionCounts> TryGetFromSqlAsync()
@@ -251,61 +237,6 @@ public class SessionDataService : ISessionDataService
         }
 
         return (webClient, webService, background);
-    }
-
-    private async Task<SessionCounts> TryGetFromApiAsync()
-    {
-        try
-        {
-            var url = $"{_options.BCInstance.BaseUrl}/api/microsoft/runtime/v1.0/sessions";
-            
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-
-            using var response = await _httpClient.SendAsync(request);
-            
-            if (!response.IsSuccessStatusCode)
-            {
-                return SessionCounts.Empty("api", $"API returned {response.StatusCode}");
-            }
-
-            var content = await response.Content.ReadAsStringAsync();
-            var json = JsonDocument.Parse(content);
-            
-            var webClient = 0;
-            var webService = 0;
-            var background = 0;
-
-            if (json.RootElement.TryGetProperty("value", out var sessions))
-            {
-                foreach (var session in sessions.EnumerateArray())
-                {
-                    if (session.TryGetProperty("clientType", out var clientTypeProp))
-                    {
-                        var clientType = clientTypeProp.GetString();
-                        switch (clientType)
-                        {
-                            case "WebClient":
-                                webClient++;
-                                break;
-                            case "WebService":
-                                webService++;
-                                break;
-                            case "Background":
-                                background++;
-                                break;
-                        }
-                    }
-                }
-            }
-
-            return SessionCounts.FromApi(webClient, webService, background);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "Failed to get session counts from BC API");
-            return SessionCounts.Empty("api", ex.Message);
-        }
     }
 
     /// <summary>

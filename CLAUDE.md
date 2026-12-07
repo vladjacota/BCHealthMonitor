@@ -12,8 +12,8 @@ It can also turn the BC task scheduler on/off around business hours.
   - `Services/Probing/` - `HealthProbeEngine` (fast / medium / deep probe tiers in the background),
     `HealthEvaluator` (pure rules), `EndpointAnswer` (the one decision shared by the load-balancer endpoints, the
     status gauges and the status page)
-  - `Services/` - `HealthCheckService` (answers from the probe snapshot), `SessionDataService` (SQL -> BC API ->
-    perf counter fallback), `SchedulerControlService` + `SchedulerBackgroundService` (scheduler control with BC
+  - `Services/` - `HealthCheckService` (answers from the probe snapshot), `SessionDataService` (SQL -> perf counter
+    fallback), `SchedulerControlService` + `SchedulerBackgroundService` (scheduler control with BC
     restarts), `SystemMetricsService` (CPU/memory)
   - `Endpoints/` - `/health*`, `/scheduler*`, `/metrics`, `/status` (`StatusPage` renders it). `/health*` and
     `/status` do no I/O (memory only; keep it that way). `GET /scheduler` does read the settings file on purpose
