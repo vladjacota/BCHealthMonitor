@@ -543,7 +543,7 @@ Investigation and design: [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md).
 
   | Tool | Answers |
   |--|--|
-  | `get_node_status` | READY / NOT READY / STARTING / DRAINING with the reason; web client and web services pool IN / OUT with the reason; data age; what is not passing |
+  | `get_node_status` | READY / NOT READY / STARTING / DRAINING with the reason; web client and web services pool IN / OUT with the reason; data age; what is not passing, with the pools each check can take the node out of |
   | `get_capacity` | Sessions vs Warning / Max, source (SQL or performance counter) and whether capacity is enforced; CPU, memory |
   | `get_bc_status` | Fast probe and deep check: result, detail, failures in a row, age, latency; BC version |
   | `get_scheduler_state` | Running value (or "not verified"), should be, restart pending, halted, override, restarts in 24 h, reason |

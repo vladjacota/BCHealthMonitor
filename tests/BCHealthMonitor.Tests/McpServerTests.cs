@@ -183,6 +183,52 @@ public class McpServerTests
         var notPassing = status.GetProperty("not_passing").EnumerateArray().Select(c => c.GetProperty("check").GetString()).ToList();
         Assert.Contains("bc_health", notPassing);
         Assert.Contains("total_sessions", notPassing);
+
+        // Total sessions over Max shows as Unhealthy but takes no pool out: say so, or an agent reads "READY" and
+        // "Unhealthy" as a contradiction.
+        var checks = status.GetProperty("not_passing").EnumerateArray().ToDictionary(c => c.GetProperty("check").GetString()!);
+        Assert.Empty(checks["total_sessions"].GetProperty("affects_pools").EnumerateArray());
+        Assert.Contains("information only", checks["total_sessions"].GetProperty("note").GetString());
+        Assert.Equal(["web client", "web services"],
+            checks["bc_health"].GetProperty("affects_pools").EnumerateArray().Select(p => p.GetString()));
+    }
+
+    [Fact]
+    public async Task ToolCalls_DoNotFillTheLogFile()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "bchm-mcp-" + Guid.NewGuid().ToString("N"));
+        var settings = Enabled();
+        settings["Logging:FilePath"] = dir;
+        using var app = App(settings);
+        await using var client = await ConnectAsync(app);
+
+        await CallAsync(client, "get_node_status");
+        await CallAsync(client, "get_configuration");
+
+        var log = string.Concat(Directory.GetFiles(dir).Select(f =>
+        {
+            using var stream = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return new StreamReader(stream).ReadToEnd();
+        }));
+        Assert.Contains("MCP server at /mcp", log); // the file is written at all
+        Assert.DoesNotContain("tools/call", log);
+        Assert.DoesNotContain("get_node_status", log);
+    }
+
+    [Fact]
+    public async Task RejectedKeys_CannotPushRealProblemsOutOfRecentProblems()
+    {
+        using var app = App(Enabled());
+        var http = app.CreateClient();
+        var marker = Guid.NewGuid().ToString("N");
+        app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("McpTest").LogWarning("real problem {Marker}", marker);
+
+        for (var i = 0; i < RecentProblems.Capacity + 50; i++)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await RawInitializeAsync(http, "wrong")).StatusCode);
+        }
+
+        Assert.Contains(RecentProblems.Instance.Latest(RecentProblems.Capacity), p => p.Message.Contains(marker));
     }
 
     [Fact]

@@ -99,6 +99,13 @@ public static class HealthEvaluator
         Sessions(c, now, p, s => s.Total, c?.Latches.TotalOverMax ?? false, t.TotalSessions.Warning, t.TotalSessions.Max,
             "total sessions over Max");
 
+    /// <summary>
+    /// Session capacity can take a node out only on fresh SQL counts: the fallback (or old counts) hits every node at
+    /// the same moment.
+    /// </summary>
+    public static bool CapacityEnforced(CapacityResult? c, DateTimeOffset now, ProbeOptions p) =>
+        c?.Sessions?.Source == "sql" && c.SqlCountsAt is { } at && now - at <= TimeSpan.FromSeconds(p.SessionCountsMaxAgeSeconds);
+
     /// <summary>Capacity latches for fresh SQL counts (called by the medium tier).</summary>
     public static CapacityLatches NextLatches(CapacityLatches current, SessionCounts sql, ThresholdOptions t, int marginPercent) => new(
         ProbeRules.Latch(current.ClientOverMax, sql.WebClient, t.ClientSessions.Max, marginPercent),
@@ -182,7 +189,7 @@ public static class HealthEvaluator
         }
 
         var v = value(sessions);
-        var enforced = sessions.Source == "sql" && c.SqlCountsAt is { } at && now - at <= TimeSpan.FromSeconds(p.SessionCountsMaxAgeSeconds);
+        var enforced = CapacityEnforced(c, now, p);
         var result = new CheckResult { Value = v, Warning = warning, Max = max, Source = sessions.Source };
 
         if (!enforced)

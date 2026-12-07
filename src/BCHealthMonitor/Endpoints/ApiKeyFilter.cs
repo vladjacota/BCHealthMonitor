@@ -34,9 +34,14 @@ public sealed class ApiKeyFilter : IEndpointFilter
         var presented = http.Request.Headers[HeaderName].ToString();
         if (!Matches(configured, presented))
         {
-            http.RequestServices.GetRequiredService<ILogger<ApiKeyFilter>>().LogWarning(
-                "Rejected {Method} {Path} from {Remote}: missing or wrong {Header}",
-                http.Request.Method, http.Request.Path, http.Connection.RemoteIpAddress, HeaderName);
+            // At most one warning a minute: anyone on the network can send bad keys, and each warning would push a
+            // real problem out of get_recent_problems (and grow the log file).
+            if (http.RequestServices.GetRequiredService<RejectedKeyLog>().ShouldLog(out var suppressed))
+            {
+                http.RequestServices.GetRequiredService<ILogger<ApiKeyFilter>>().LogWarning(
+                    "Rejected {Method} {Path} from {Remote}: missing or wrong {Header} ({Suppressed} more rejected since the last warning)",
+                    http.Request.Method, http.Request.Path, http.Connection.RemoteIpAddress, HeaderName, suppressed);
+            }
             return Results.Json(new { error = $"Missing or invalid {HeaderName} header" },
                 statusCode: StatusCodes.Status401Unauthorized);
         }
