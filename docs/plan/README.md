@@ -18,7 +18,7 @@ acceptance criteria, how to verify, and decisions that need the owner. A step fi
 | 08 | [Version detection + ServiceName](08-version-servicename.md) | Done | #8 |
 | 09 | [Fast, truthful probes (HAProxy, NetScaler)](09-probe-timeouts.md) | Done | #9 |
 | 10 | [Status page + small fixes](10-small-fixes.md) | In review | #10 |
-| 11 | [OpenTelemetry + built-in health checks](11-otel-healthchecks.md) | Todo | |
+| 11 | [OpenTelemetry + built-in health checks](11-otel-healthchecks.md) | In review | |
 | 12 | [MCP server](12-mcp-server.md) | Todo | |
 
 Statuses: Todo, Todo - needs decision, In progress, In review, Done.

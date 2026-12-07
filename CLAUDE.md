@@ -11,7 +11,8 @@ It can also turn the BC task scheduler on/off around business hours.
   - `Configuration/HealthMonitorOptions.cs` - every setting (bound from `appsettings.json`)
   - `Services/Probing/` - `HealthProbeEngine` (fast / medium / deep probe tiers in the background),
     `HealthEvaluator` (pure rules), `EndpointAnswer` (the one decision shared by the load-balancer endpoints, the
-    status gauges and the status page)
+    status gauges and the status page), `HealthMetrics` (meter `bc_health`) + `MetricsExport` (/metrics via
+    prometheus-net with the 1.1.0 names - `MetricsContractTests` pins them; optional OTLP via `Telemetry:*`)
   - `Services/` - `HealthCheckService` (answers from the probe snapshot), `SessionDataService` (SQL -> perf counter
     fallback), `SchedulerControlService` + `SchedulerBackgroundService` (scheduler control with BC
     restarts), `SystemMetricsService` (CPU/memory)

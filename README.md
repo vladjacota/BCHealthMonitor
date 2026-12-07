@@ -493,6 +493,32 @@ GET http://localhost:5080/status
 | `bc_health_deep_check_failures` | Consecutive failed deep checks |
 | `bc_health_probe_latency_seconds` | Probe latency histogram by tier (`fast`, `medium`, `deep`) |
 
+Plus the basic `process_*` metrics (CPU seconds, working set, handles, threads, start time). Since 1.2.0 the
+metrics are recorded with .NET's standard `Meter` API (meter `bc_health`); the names, labels and histogram buckets
+above are unchanged, and .NET's internal metrics are no longer exported (a scrape is ~6 KB instead of ~47 KB).
+
+### OpenTelemetry (OTLP), optional
+
+To send the same metrics and the logs to an OpenTelemetry Collector, Grafana or another OTLP backend, set:
+
+```json
+"Telemetry": {
+  "OtlpEndpoint": "http://otel-collector:4317",
+  "OtlpProtocol": "grpc",
+  "OtlpHeaders": "",
+  "ExportIntervalSeconds": 30,
+  "ExportLogs": true
+}
+```
+
+- `OtlpEndpoint` empty (default) = no OTLP export; `/metrics` works either way.
+- `OtlpProtocol`: `grpc` (usually port 4317) or `http/protobuf` (usually port 4318; the monitor adds `/v1/metrics`
+  and `/v1/logs`).
+- `OtlpHeaders`: comma-separated `key=value` pairs, e.g. `Authorization=Basic xyz` for Grafana Cloud.
+- Resource attributes: `service.name=BCHealthMonitor`, `service.instance.id` and `host.name` = the server,
+  `bc.instance` = `BCInstance:Name`.
+- No traces: the monitor makes a few small requests per probe round; the logs and the latency histogram cover them.
+
 ## Load Balancer Configuration
 
 Probe `/health/client` for the web client pool and `/health/webservices` for the web service pool (or
