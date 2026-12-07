@@ -68,6 +68,11 @@ leaving disruptive Admin Center operations out).
   agent sees exactly what the load balancer, `/status` and `/metrics` see.
 - Fleet: one MCP server per node; an agent lists several nodes in its client config. A farm-wide view is out of scope.
 
+## 5. Outcome (step 12)
+
+Built as proposed, with the owner's choices: API key for all of `/mcp`, all six read-only tools, control tools off
+by default. Details and evidence: `docs/plan/12-mcp-server.md` ("Results").
+
 Sources:
 [1] [BC Admin Center API MCP](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/administration/administration-center-api-mcp),
 [BC MCP overview](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/ai/mcp-overview),

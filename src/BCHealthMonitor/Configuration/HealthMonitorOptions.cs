@@ -43,6 +43,17 @@ public class HealthMonitorOptions
     public BCInstanceOptions BCInstance { get; set; } = new();
     public LoggingOptions Logging { get; set; } = new();
     public TelemetryOptions Telemetry { get; set; } = new();
+    public McpOptions Mcp { get; set; } = new();
+}
+
+/// <summary>MCP server at /mcp for AI agents (docs/MCP_SERVER.md). Every call needs the X-Api-Key header.</summary>
+public class McpOptions
+{
+    /// <summary>Map /mcp at all. Default off.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Also offer the scheduler control tools (two-step confirmation before a BC restart). Default off.</summary>
+    public bool AllowControl { get; set; }
 }
 
 /// <summary>Optional OpenTelemetry (OTLP) export of the metrics and logs, e.g. to an OpenTelemetry Collector,

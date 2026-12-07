@@ -31,6 +31,7 @@ BC Health Monitor enables load balancer integration and proactive monitoring for
 
 - **Monitoring**
   - `/metrics` - Prometheus-format metrics
+  - `/mcp` - optional MCP server for AI agents (read-only tools; scheduler control opt-in), behind the API key
   - `/status` - status page for operators (auto-refresh 10 s): READY / NOT READY with the reason and data age,
     web client and web services pool IN / OUT with the reason, session capacity, BC version and deep check,
     scheduler, and only the checks that are not passing. Answers from memory (no I/O), ~2 KB, no JavaScript
@@ -525,6 +526,46 @@ To send the same metrics and the logs to an OpenTelemetry Collector, Grafana or 
 - Resource attributes: `service.name=BCHealthMonitor`, `service.instance.id` and `host.name` = the server,
   `bc.instance` = `BCInstance:Name`.
 - No traces: the monitor makes a few small requests per probe round; the logs and the latency histogram cover them.
+
+## MCP server for AI agents (optional)
+
+AI agents (Claude Code, GitHub Copilot, other MCP clients) can ask a node how it is doing through the Model Context
+Protocol at `/mcp` (Streamable HTTP). Microsoft's BC MCP servers cover BC online only; this covers an on-prem node.
+Investigation and design: [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md).
+
+```json
+"Mcp": { "Enabled": true, "AllowControl": false }
+```
+
+- Off by default. Every call needs the `X-Api-Key` header (`Server:ApiKey`); without a configured key every call
+  is refused (403). The key travels in a header: use HTTPS (a reverse proxy) or keep `/mcp` on a trusted network.
+- Read-only tools (marked `readOnlyHint`, so clients can run them without asking):
+
+  | Tool | Answers |
+  |--|--|
+  | `get_node_status` | READY / NOT READY / STARTING / DRAINING with the reason; web client and web services pool IN / OUT with the reason; data age; what is not passing |
+  | `get_capacity` | Sessions vs Warning / Max, source (SQL or performance counter) and whether capacity is enforced; CPU, memory |
+  | `get_bc_status` | Fast probe and deep check: result, detail, failures in a row, age, latency; BC version |
+  | `get_scheduler_state` | Running value (or "not verified"), should be, restart pending, halted, override, restarts in 24 h, reason |
+  | `get_recent_problems` | The last warnings and errors (kept in memory since the monitor started) |
+  | `get_configuration` | Effective settings; never the API key, the SQL connection string (only server and databases) or OTLP headers |
+
+- With `AllowControl: true` also `set_scheduler_override` (marked destructive; same two-step confirmation as
+  `POST /scheduler/enable|disable`: the first call returns the client sessions a BC restart would disconnect and a
+  token, only a second call with the token restarts BC) and `clear_scheduler_override`.
+- There are deliberately no tools to restart BC directly, kill sessions or run queries.
+
+Connect a client (one entry per node), for example Claude Code:
+
+```
+claude mcp add --transport http bc-node1 http://bcnode1:5080/mcp --header "X-Api-Key: <key>"
+```
+
+or VS Code / GitHub Copilot (`.vscode/mcp.json`):
+
+```json
+{ "servers": { "bc-node1": { "type": "http", "url": "http://bcnode1:5080/mcp", "headers": { "X-Api-Key": "<key>" } } } }
+```
 
 ## Load Balancer Configuration
 

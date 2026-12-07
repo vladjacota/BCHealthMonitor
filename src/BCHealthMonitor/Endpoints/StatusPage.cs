@@ -50,13 +50,8 @@ public static class StatusPage
             .Append("<h1>").Append(H(o.Name)).Append(" on ").Append(H(input.ServerName)).Append("</h1>");
 
         // Banner: does this node take traffic, and why not?
-        var (state, cls) = ready.State switch
-        {
-            "Starting" => ("STARTING", "warn"),
-            "Draining" => ("DRAINING", "bad"),
-            _ => ready.InRotation ? ("READY", "ok") : ("NOT READY", "bad")
-        };
-        var bannerReason = ready.Result?.Checks.GetValueOrDefault("bc_health")?.Message ?? ready.Reason;
+        var (state, bannerReason) = ready.NodeState();
+        var cls = state switch { "READY" => "ok", "STARTING" => "warn", _ => "bad" };
         html.Append("<div class=\"banner ").Append(cls).Append("\"><b>").Append(state).Append("</b>").Append(H(bannerReason))
             .Append("<small>").Append(s.Fast is { } f ? $"data {Seconds(now - f.At)} old" : "no data yet").Append("</small></div>");
 
