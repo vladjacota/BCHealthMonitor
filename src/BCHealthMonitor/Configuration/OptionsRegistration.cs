@@ -2,7 +2,7 @@ namespace BCHealthMonitor.Configuration;
 
 public static class OptionsRegistration
 {
-    private const string BusinessDaysKey = "BCInstance:SchedulerControl:BusinessHours:Days";
+    private const string BusinessHoursKey = "BCInstance:SchedulerControl:BusinessHours";
 
     /// <summary>Binds <see cref="HealthMonitorOptions"/> to the whole configuration (Program.cs and tests).</summary>
     public static IServiceCollection AddHealthMonitorOptions(this IServiceCollection services, IConfiguration configuration)
@@ -13,10 +13,12 @@ public static class OptionsRegistration
         // configured Mon-Fri became Mon..Sat,Mon..Fri (Saturday a business day). Configured days replace the default.
         services.PostConfigure<HealthMonitorOptions>(options =>
         {
-            var days = configuration.GetSection(BusinessDaysKey).Get<List<string>>();
-            if (days is { Count: > 0 })
+            // Look for the key itself: an explicit "Days": [] (no business day) has no children, but is configured.
+            var days = configuration.GetSection(BusinessHoursKey).GetChildren()
+                .FirstOrDefault(c => c.Key.Equals("Days", StringComparison.OrdinalIgnoreCase));
+            if (days != null)
             {
-                options.BCInstance.SchedulerControl.BusinessHours.Days = days;
+                options.BCInstance.SchedulerControl.BusinessHours.Days = days.Get<List<string>>() ?? [];
             }
         });
 

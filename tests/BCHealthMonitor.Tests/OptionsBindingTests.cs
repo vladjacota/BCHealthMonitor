@@ -38,4 +38,18 @@ public class OptionsBindingTests
 
         Assert.Equal(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], options.BCInstance.SchedulerControl.BusinessHours.Days);
     }
+
+    [Fact]
+    public void ExplicitEmptyBusinessDays_MeanNoBusinessDays()
+    {
+        // "Days": [] is a configured list too: no business day, so scheduler control never turns the scheduler off.
+        var json = """{ "BCInstance": { "SchedulerControl": { "BusinessHours": { "Days": [] } } } }""";
+        var configuration = new ConfigurationBuilder()
+            .AddJsonStream(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json))).Build();
+        using var provider = new ServiceCollection().AddHealthMonitorOptions(configuration).BuildServiceProvider();
+
+        var options = provider.GetRequiredService<IOptions<HealthMonitorOptions>>().Value;
+
+        Assert.Empty(options.BCInstance.SchedulerControl.BusinessHours.Days);
+    }
 }
