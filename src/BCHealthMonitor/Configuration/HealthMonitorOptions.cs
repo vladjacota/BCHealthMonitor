@@ -274,6 +274,7 @@ public class BusinessHoursOptions
 {
     public string Start { get; set; } = "08:00";
     public string End { get; set; } = "20:00";
+    /// <summary>Default when none are configured; configured days replace it (see OptionsRegistration).</summary>
     public List<string> Days { get; set; } = new() { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
     public string Timezone { get; set; } = "Europe/Bucharest";
 
