@@ -120,7 +120,7 @@ try
     });
 
     // Bind configuration
-    builder.Services.Configure<HealthMonitorOptions>(builder.Configuration);
+    builder.Services.AddHealthMonitorOptions(builder.Configuration);
 
     // Optional MCP server at /mcp (Mcp:Enabled), behind Server:ApiKey
     var mcpOptions = builder.Configuration.GetSection("Mcp").Get<McpOptions>() ?? new McpOptions();
