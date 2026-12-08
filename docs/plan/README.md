@@ -20,8 +20,15 @@ acceptance criteria, how to verify, and decisions that need the owner. A step fi
 | 10 | [Status page + small fixes](10-small-fixes.md) | Done | #10, #11 |
 | 11 | [OpenTelemetry + built-in health checks](11-otel-healthchecks.md) | Done | #12 |
 | 12 | [MCP server](12-mcp-server.md) | Done | #13, #14 |
+| 13 | [Validate the configuration at startup](13-config-validation.md) | Todo | |
+| 14 | [Farm-safe automatic restarts](14-farm-safe-restarts.md) | Todo | |
+| 15 | [Release 1.2.0 and first deployment](15-release-1.2.0.md) | Todo | |
+| 16 | [Ideas from the successor projects (spike)](16-successor-ideas.md) | Todo | |
 
 Statuses: Todo, Todo - needs decision, In progress, In review, Done.
+
+**Order (2026-12-08):** 13 -> 14 -> 15; 16 any time. 1.2.0 is not deployed anywhere yet and will run on
+farms, so validation and farm-safe restarts go in before the first deployment.
 
 **Order (changed 2026-12-05):** 07 -> 06 -> 05, then 08 onwards. Step 05 restarts BC services, so it needs the
 PowerShell runner with timeouts (07) and authenticated control endpoints (06) first.
@@ -38,5 +45,5 @@ PowerShell runner with timeouts (07) and authenticated control endpoints (06) fi
 
 ## Out of scope for now
 
-- Merging with the successor projects (`U-NMD-HealthCheck`, `NMD BCHealthSidecar`). Decide after step 05
-  whether fixes get ported there.
+- Merging with the successor projects (`U-NMD-HealthCheck`, `NMD BCHealthSidecar`). Owner (2026-12-08): no merge;
+  only take ideas from them (step 16).
