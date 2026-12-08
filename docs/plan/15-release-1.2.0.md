@@ -28,4 +28,5 @@ by the dev laptop.
   within the times in `HEALTH_PROBES.md`, and back IN after it starts. Evidence in the PR.
 
 ## Depends on
-13. If the test farm will run scheduler control with `AllowRestart`, also 14.
+13 and 14, unconditionally: 1.2.0 will run on farms (owner, 2026-12-08), so it does not ship before farm-safe
+restarts land.

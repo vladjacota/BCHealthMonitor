@@ -22,12 +22,13 @@ and changing behaviour unnoticed.
   - `BusinessHours.Start` / `End`: parse as `HH:mm`; `Start` < `End`.
   - `BusinessHours.Timezone`: a known Windows or IANA zone **when scheduler control is enabled** (today an unknown
     zone only makes the planner refuse to act at run time).
-  - Every threshold pair (CPU, memory, client / web service / total sessions): `0 < Warning < Max`.
+  - CPU and memory: `0 < Warning < Max <= 100`.
+  - Sessions (client / web service / total): `Max > 0`; `Warning` is optional (`null` falls back to `Max`, see
+    `HealthEvaluator`), and when set `0 < Warning < Max`.
   - Probe intervals and timeouts > 0; fast timeout < fast interval.
   - `Server.Port` 1-65535.
-  - `SchedulerControl.AllowRestart` without `Enabled`: warning only (it has no effect).
-- The failure is logged through the Serilog bootstrap logger (so it reaches the log file and the Windows event
-  log when running as a service), then the process exits non-zero.
+- The failure is logged (console, log file, and the event log when `Logging:EventLog` is on), then the process
+  exits non-zero.
 - Fix the stale comment at `SchedulerPlanner.cs:38` ("ignore Days"; step 10 changed the fallback to honour Days).
 
 ## Acceptance criteria
